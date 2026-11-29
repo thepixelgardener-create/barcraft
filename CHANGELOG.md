@@ -5,6 +5,14 @@ All notable changes to Barcraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-11-29
+
+### Fixed
+
+- **Skins rendering on Omarchy's clear bar (`bar.background = "none"`)**: restricted Omarchy's clear-bar transparency and transparent-foreground override to **Omarchy standard** mode (`barWindow.screenTransparent`), so non-art skins (`Floating`, `Islands`, `Frosted`, `Capsule`, `Editorial`, `Statusline`) keep their surface fill, border, gradient, shadow, bezel, widget pills/chips, and ink contrast even when Omarchy defaults to a transparent menu bar.
+- **Per-monitor Glass blur (`Frosted` & `Islands`)**: `committedBlur` now inspects what every connected display actually wears (instead of only the Main skin), and toggling **Glass blur** updates the active overridden monitor or clears blur across all monitors requesting it.
+- **Multi-monitor Studio targeting & tooltips**: opening Studio from a monitor with its own override now targets that monitor by default (and fixes per-monitor Barcraft button tooltips via `barcraftScreenName`). Manually selecting **Main skin** while every connected display has an override now shows an inline notice with a one-click **Use main on all** action and flags hidden previews in the header.
+
 ## [0.8.0] - 2026-11-28
 
 ### Added
