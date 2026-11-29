@@ -23,12 +23,18 @@ BarWidget {
   // once the widget is placed; the local engine only covers the moment
   // before, and must never be what the Studio edits.
   property var hostEngine: null
+  property string hostScreenName: ""
   readonly property var skinEngine: hostEngine ? hostEngine : localEngineLoader.item
+  readonly property string currentScreenName: hostScreenName
+    || (panel && panel.screen && panel.screen.name ? panel.screen.name : "")
+    || (root.bar && root.bar.screenName ? root.bar.screenName : "")
 
   function locateEngine() {
     for (var p = root.parent; p; p = p.parent) {
       if ("barcraftEngine" in p && p.barcraftEngine) {
         if (hostEngine !== p.barcraftEngine) hostEngine = p.barcraftEngine
+        if ("barcraftScreenName" in p && p.barcraftScreenName && hostScreenName !== p.barcraftScreenName)
+          hostScreenName = p.barcraftScreenName
         return
       }
     }
@@ -126,7 +132,7 @@ BarWidget {
       var eng = root.skinEngine
       if (!eng) return barcraftStrings.t("tooltip").arg("")
       eng.revision
-      var screenName = root.bar && root.bar.screenName ? root.bar.screenName : ""
+      var screenName = root.currentScreenName
       var name = typeof eng.currentName === "function"
         ? eng.currentName(screenName)
         : (eng.standard ? barcraftStrings.t("label.standard") : (eng.committedSkin ? eng.committedSkin.name : ""))
@@ -177,6 +183,7 @@ BarWidget {
         width: parent.width
         bar: root.bar
         engine: root.skinEngine
+        hostScreenName: root.currentScreenName
         strings: barcraftStrings
         panelOpen: root.panelOpen
         requestedTab: root.requestedTab

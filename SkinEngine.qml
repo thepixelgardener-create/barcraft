@@ -511,6 +511,27 @@ Item {
     persistState()
   }
 
+  // Hands every screen back to the main skin, dropping all per-monitor
+  // overrides and drafts while keeping the main skin intact.
+  function clearAllMonitorSkins() {
+    var hasMonitors = monitorSkins && Object.keys(monitorSkins).length > 0
+    var hasDrafts = monitorDrafts && Object.keys(monitorDrafts).length > 0
+    if (!hasMonitors && !hasDrafts) return
+    clearPreview()
+    var keys = {}
+    for (var m in monitorSkins) keys[m] = true
+    for (var d in monitorDrafts) keys[d] = true
+    for (var k in keys) {
+      clearPasteUndo(k)
+      _bumpToken(k)
+    }
+    monitorSkins = ({})
+    monitorDrafts = ({})
+    monitorDraftBaseHashes = ({})
+    revision++
+    persistState()
+  }
+
   function setFollowTheme(enabled) {
     clearPreview()
     clearPasteUndo("")
@@ -609,11 +630,62 @@ Item {
     updateField("visibility", base.visibility === "autohide" ? "always" : "autohide", target)
   }
 
+  function _connectedScreenNames() {
+    var out = []
+    if (typeof Quickshell === "undefined" || !Quickshell || !Quickshell.screens) return out
+    var list = Quickshell.screens
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].name) out.push(String(list[i].name))
+    }
+    return out
+  }
+
+  // True when any active skin asks for Hyprland's Glassy blur. When connected
+  // screens are known, checks what each connected screen actually wears so a
+  // per-monitor Frosted/Islands skin enables blur and an unplugged override
+  // doesn't hold it on.
+  function anyActiveSkinWantsBlur(screenNames) {
+    if (standard) return false
+    var screens = Array.isArray(screenNames) ? screenNames : _connectedScreenNames()
+    if (screens.length > 0) {
+      for (var i = 0; i < screens.length; i++) {
+        var s = committedSkinFor(screens[i])
+        if (s && s.blur) return true
+      }
+      return false
+    }
+    if (committedSkin && committedSkin.blur) return true
+    for (var d in monitorDrafts) {
+      if (monitorDrafts[d] && monitorDrafts[d].blur) return true
+    }
+    for (var m in monitorSkins) {
+      if (monitorDrafts && monitorDrafts[m]) continue
+      var ms = monitorSkinFor(m)
+      if (ms && ms.blur) return true
+    }
+    return false
+  }
+
   // Blur is Omarchy's Glassy bar: omarchy-bar installs the Hyprland layer
-  // rule globally, so toggling blur updates the shared (main) skin.
-  function setBlur(enabled) {
+  // rule globally. Enabling blur marks the active target; disabling clears
+  // blur on every committed skin currently requesting it.
+  function setBlur(enabled, screenName) {
     var want = !!enabled
-    if (!!committedSkin.blur !== want) updateField("blur", want, "")
+    var target = normalizeTarget(screenName)
+    if (want) {
+      var blurTarget = (target !== "" && hasMonitorSkin(target)) ? target : ""
+      var cur = committedSkinFor(blurTarget)
+      if (!cur || !cur.blur) updateField("blur", true, blurTarget)
+    } else {
+      if (committedSkin && committedSkin.blur) updateField("blur", false, "")
+      var seen = {}
+      for (var d in monitorDrafts) seen[d] = true
+      for (var m in monitorSkins) seen[m] = true
+      for (var s in seen) {
+        var ms = committedSkinFor(s)
+        if (ms && ms.blur) updateField("blur", false, s)
+      }
+    }
     Qt.callLater(engine.syncBlur)
   }
 
@@ -623,7 +695,15 @@ Item {
   }
 
   // Standard leaves blur to Omarchy's own background setting.
-  readonly property bool committedBlur: !standard && !!(committedSkin && committedSkin.blur)
+  readonly property bool committedBlur: {
+    revision
+    var _ms = monitorSkins
+    var _md = monitorDrafts
+    var _cs = committedSkin
+    var _st = standard
+    var _sc = Quickshell.screens
+    return anyActiveSkinWantsBlur()
+  }
   onCommittedBlurChanged: if (isPrimary && settled) Qt.callLater(engine.syncBlur)
 
   function syncBlur() {

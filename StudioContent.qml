@@ -21,6 +21,7 @@ Column {
 
   property var bar: null
   property var engine: null
+  property string hostScreenName: ""
   property var strings: null
   // The card's room for this content, so the body scrolls rather than grows.
   property real maxHeight: Style.space(680)
@@ -29,7 +30,10 @@ Column {
   property string requestedTab: ""
   property int tabRequest: 0
   onTabRequestChanged: if (requestedTab !== "") setTab(requestedTab)
-  Component.onCompleted: if (requestedTab !== "") setTab(requestedTab)
+  Component.onCompleted: {
+    if (requestedTab !== "") setTab(requestedTab)
+    if (panelOpen) syncInitialScreenTarget()
+  }
   // The key catcher, to hand the keyboard back to after editing text.
   property Item keyTarget: null
 
@@ -91,7 +95,26 @@ Column {
       if (engine) engine.clearPreview()
     }
   }
+  function syncInitialScreenTarget() {
+    resetDisconnectedTarget()
+    // When opening on a monitor that wears its own override, land on that
+    // monitor instead of Main skin so live previews and edits show on the
+    // bar right above Studio.
+    if (screenTarget === "" && engine && hostScreenName !== ""
+        && screenNames.indexOf(hostScreenName) !== -1
+        && engine.hasMonitorSkin(hostScreenName)) {
+      screenTarget = hostScreenName
+    }
+  }
   onScreenNamesChanged: resetDisconnectedTarget()
+  readonly property bool allScreensOverridden: {
+    if (!root.engine || root.screenNames.length === 0) return false
+    root.engine.revision
+    for (var i = 0; i < root.screenNames.length; i++) {
+      if (!root.engine.hasMonitorSkin(root.screenNames[i])) return false
+    }
+    return true
+  }
   readonly property var palette: engine ? engine.themeColors : ({})
   // Skin tiles, four to a row.
   readonly property real cardWidth: Math.floor((width - Style.spacing.sm * 3) / 4)
@@ -170,7 +193,7 @@ Column {
 
   onPanelOpenChanged: {
     if (panelOpen) {
-      resetDisconnectedTarget()
+      syncInitialScreenTarget()
       return
     }
     keyboardMode = false
@@ -470,7 +493,11 @@ Column {
     meta: {
       if (!root.engine) return ""
       root.engine.revision
-      if (root.engine.previewing) return root.tr("meta.preview").arg(root.engine.previewSkin.name)
+      if (root.engine.previewing) {
+        if (root.screenTarget === "" && root.allScreensOverridden)
+          return root.tr("meta.previewHidden", "Previewing %1 · all displays overridden").arg(root.engine.previewSkin.name)
+        return root.tr("meta.preview").arg(root.engine.previewSkin.name)
+      }
       if (root.engine.standard) return root.tr("meta.standard", "Omarchy standard")
       var target = root.screenTarget
       var skin = root.engine.committedSkinFor(target)
@@ -590,6 +617,28 @@ Column {
         visible: !!root.engine && (root.engine.revision, root.engine.hasMonitorSkin(root.screenTarget))
         text: root.tr("action.useMain", "Use main skin")
         onTriggered: if (root.engine) root.engine.selectForScreen(root.screenTarget, "")
+      }
+    }
+
+    RowLayout {
+      width: parent.width
+      visible: root.screenTarget === "" && root.allScreensOverridden
+      spacing: Style.spacing.md
+
+      HintText {
+        Layout.fillWidth: true
+        text: root.tr("hint.allScreensOverridden", "Every display uses its own skin. Main skin previews and edits won't show until a display uses it.")
+      }
+
+      ActionButton {
+        navKey: "useMainAll"
+        inHeader: true
+        text: root.tr("action.useMainAll", "Use main on all")
+        onTriggered: {
+          if (!root.engine) return
+          root.engine.clearAllMonitorSkins()
+          root.moveCursorTo("screens")
+        }
       }
     }
   }
@@ -1049,7 +1098,7 @@ Column {
         label: root.sharedLabel(root.tr("label.blur", "Glass blur"))
         hint: root.tr("label.blurHint", "")
         checked: root.engine ? root.engine.blurActive : false
-        onToggled: root.engine.setBlur(!root.engine.blurActive)
+        onToggled: root.engine.setBlur(!root.engine.blurActive, root.screenTarget)
       }
 
       ChoiceRow {

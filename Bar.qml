@@ -72,7 +72,7 @@ Item {
   property color themeContrastForeground: Commons.Color.background
   property color transparentForeground: Commons.Color.bar.text
   property color foreground: themeForeground
-  property color barForeground: useTransparentForeground ? transparentForeground : themeForeground
+  property color barForeground: (skin.standardActive && useTransparentForeground) ? transparentForeground : themeForeground
   property bool foregroundAnimationEnabled: true
   property color background: Commons.Color.bar.background
   readonly property color glassBackground: Qt.rgba(background.r, background.g, background.b, Math.min(background.a, 0.35))
@@ -234,7 +234,7 @@ Item {
     api.position = Qt.binding(function() { return root.position })
     api.vertical = Qt.binding(function() { return root.vertical })
     api.barSize = Qt.binding(function() { return barWindow && barWindow.panelBar ? barWindow.panelBar.barSize : root.barSize })
-    api.transparent = Qt.binding(function() { return root.transparent })
+    api.transparent = Qt.binding(function() { return barWindow && barWindow.panelBar ? barWindow.panelBar.transparent : (skin.standardActive && root.transparent) })
     api.foregroundAnimationEnabled = Qt.binding(function() { return root.foregroundAnimationEnabled })
     api.traySectionDragActive = Qt.binding(function() { return root.traySectionDragActive })
     api.traySectionPopoutOpen = Qt.binding(function() { return root.traySectionPopoutOpen })
@@ -1750,12 +1750,16 @@ Item {
       vertical: root.vertical
     }
     readonly property var barLook: pskin
+    // Omarchy's clear bar (bar.background = "none") applies only to Omarchy
+    // standard mode; active Barcraft skins own their surface, shadow, pills,
+    // and ink contrast (and can dial opacity down to 0% themselves).
+    readonly property bool screenTransparent: pskin.standard && root.transparent
     // What windows make room for comes from the committed skin, so hovering a
     // preview never reflows the tiled windows.
     readonly property var zone: skin.zoneFor(screen ? screen.name : "")
     readonly property int barSize: pskin.barSizePx
     readonly property color screenForeground: pskin.effectiveForeground
-    property color screenBarForeground: root.useTransparentForeground ? root.transparentForeground : screenForeground
+    property color screenBarForeground: (pskin.standard && root.useTransparentForeground) ? root.transparentForeground : screenForeground
     readonly property color screenBackground: pskin.standard ? root.background : pskin.surfaceColor
     Behavior on screenBarForeground {
       enabled: root.foregroundAnimationEnabled
@@ -1777,7 +1781,7 @@ Item {
       readonly property string position: root.position
       readonly property bool vertical: root.vertical
       readonly property int barSize: barWindow.barSize
-      readonly property bool transparent: root.transparent
+      readonly property bool transparent: barWindow.screenTransparent
       readonly property bool barHidden: root.barHidden
       readonly property bool foregroundAnimationEnabled: root.foregroundAnimationEnabled
       readonly property bool traySectionDragActive: root.traySectionDragActive
@@ -1852,7 +1856,7 @@ Item {
     readonly property int thickness: root.thicknessForSize(screen, barSize)
     // Extra room inside the layer surface for floating edge gap + drop shadow
     // so the surface stays strip-sized (Omarchy r8442) instead of full-screen.
-    readonly property int shadowPad: (!pskin.standard && !root.transparent && pskin.shadow) ? Math.ceil(Style.space(26)) : 0
+    readonly property int shadowPad: (!pskin.standard && !barWindow.screenTransparent && pskin.shadow) ? Math.ceil(Style.space(26)) : 0
     readonly property int visualThickness: thickness + edgeGap + shadowPad
     // While Studio is open, its sliders and card previews resize the strip on
     // every step, and each resize would blank it behind a settle. Hold the
@@ -2050,6 +2054,7 @@ Item {
         // parents to here. Omarchy loads Bar.qml and the widget under different
         // URLs, so a shared .pragma library gives each its own copy.
         readonly property var barcraftEngine: root.barcraft
+        readonly property string barcraftScreenName: barWindow.screen ? barWindow.screen.name : ""
 
         // Animate only the edge slide (auto-hide / edge-gap), not barStrip's x/y
         // directly: when Studio expands or shrinks the layer surface on a bottom
@@ -2085,7 +2090,7 @@ Item {
         Rectangle {
           visible: pskin.standard
           anchors.fill: parent
-          color: root.transparent ? "transparent" : pskin.surfaceColor
+          color: barWindow.screenTransparent ? "transparent" : pskin.surfaceColor
         }
 
         // Single surface for Edge and Floating (Wild Craft art draws its own).
@@ -2095,7 +2100,7 @@ Item {
           look: pskin
           position: root.position
           vertical: root.vertical
-          transparent: root.transparent
+          transparent: barWindow.screenTransparent
         }
 
         // Wild Craft art layer (Matrix, Runeforge, Amiga)
@@ -2213,7 +2218,7 @@ Item {
           look: pskin
           position: root.position
           vertical: root.vertical
-          transparent: root.transparent
+          transparent: barWindow.screenTransparent
           x: 0
           y: 0
           width: Math.round(innerW + hBarRoot.padX * 2)
@@ -2227,7 +2232,7 @@ Item {
           look: pskin
           position: root.position
           vertical: root.vertical
-          transparent: root.transparent
+          transparent: barWindow.screenTransparent
           x: Math.round(centerModules.contentX - hBarRoot.padX)
           y: 0
           width: Math.round(centerModules.contentWidth + hBarRoot.padX * 2)
@@ -2241,7 +2246,7 @@ Item {
           look: pskin
           position: root.position
           vertical: root.vertical
-          transparent: root.transparent
+          transparent: barWindow.screenTransparent
           x: parent.width - width
           y: 0
           width: Math.round(innerW + hBarRoot.padX * 2)
@@ -2311,7 +2316,7 @@ Item {
           look: pskin
           position: root.position
           vertical: root.vertical
-          transparent: root.transparent
+          transparent: barWindow.screenTransparent
           x: 0
           y: 0
           width: parent.width
@@ -2324,7 +2329,7 @@ Item {
           look: pskin
           position: root.position
           vertical: root.vertical
-          transparent: root.transparent
+          transparent: barWindow.screenTransparent
           x: 0
           y: Math.round(vCenterModules.contentY - vBarRoot.padY)
           width: parent.width
@@ -2338,7 +2343,7 @@ Item {
           look: pskin
           position: root.position
           vertical: root.vertical
-          transparent: root.transparent
+          transparent: barWindow.screenTransparent
           x: 0
           y: parent.height - height
           width: parent.width
@@ -3371,7 +3376,7 @@ Item {
         readonly property real across: Style.space(4)
         readonly property real along: Style.space(1)
         readonly property color ink: slot.window && slot.window.panelBar ? slot.window.panelBar.barForeground : root.barForeground
-        visible: style !== "plain" && !root.transparent && !slot.dragSource && !slot.removalPending
+        visible: style !== "plain" && !(slot.window && slot.window.screenTransparent) && !slot.dragSource && !slot.removalPending
           && slot.region !== "tray" && slot.widgetWidth > 0 && slot.widgetHeight > 0
         anchors.centerIn: parent
         width: Math.max(0, parent.width - (root.vertical ? across : along) * 2)

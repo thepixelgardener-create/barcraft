@@ -1180,4 +1180,149 @@ test("slugify stays linear on long dash runs and keeps its old results", () => {
   assert.strictEqual(P.slugify("x".repeat(60)), "x".repeat(40))
 })
 
+test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", () => {
+  const fs = require("fs")
+  const vm = require("vm")
+  const qml = fs.readFileSync(path.join(__dirname, "..", "SkinEngine.qml"), "utf8")
+  function method(name) {
+    const m = qml.match(new RegExp("^  (function " + name + "\\([\\s\\S]*?^  \\})", "m"))
+    assert.ok(m, "missing " + name + " in SkinEngine.qml")
+    return m[1]
+  }
+  let syncBlurCalls = 0
+  let persists = 0
+  let debounces = 0
+  const ctx = vm.createContext({
+    SkinParser: P,
+    Qt: { callLater: fn => fn() },
+    Quickshell: { screens: [{ name: "eDP-1" }, { name: "HDMI-A-1" }] },
+    userSkins: [],
+    builtinSkins: P.builtinSkins(),
+    revision: 0,
+    standard: false,
+    followTheme: false,
+    themeSkin: null,
+    activeSkinId: "capsule",
+    hasCustomDraft: false,
+    draftBaseHash: "",
+    customSkin: P.normalizeSkin(P.builtinSkins().find(s => s.id === "capsule"), "capsule", "builtin"),
+    monitorSkins: { "eDP-1": "capsule", "HDMI-A-1": "frosted" },
+    monitorDrafts: {},
+    monitorDraftBaseHashes: {},
+    pasteUndoSnapshots: { "": { activeSkinId: "floating" }, "HDMI-A-1": { monitorId: "capsule" } },
+    _editTokens: {},
+    _tokenEpoch: 0,
+    previewSkin: null,
+    previewScreen: "",
+    persistDebounce: { restart: () => { debounces++ } },
+    persistState: () => { persists++ },
+    syncBlur: () => { syncBlurCalls++ },
+    store: { hashForPath: () => "" }
+  })
+  Object.defineProperty(ctx, "usingThemeSkin", {
+    get() { return ctx.followTheme && ctx.themeSkin !== null && !ctx.hasCustomDraft }
+  })
+  Object.defineProperty(ctx, "committedSkin", {
+    get() {
+      if (ctx.hasCustomDraft && ctx.customSkin) return ctx.customSkin
+      if (ctx.followTheme && ctx.themeSkin) return ctx.themeSkin
+      return ctx.findSkinById(ctx.activeSkinId) || P.defaultSkin()
+    }
+  })
+  const fns = [
+    "normalizeTarget", "_bumpToken", "_setMonitorDraft", "_setPasteUndo",
+    "_draftBaseHashFor", "_setDraftBaseHash", "_captureDraftBaseHash",
+    "findSkinById", "monitorSkinFor", "monitorDraftFor", "hasMonitorSkin", "hasDraftFor",
+    "committedSkinFor", "targetBaseId", "clearPreview", "clearPasteUndo",
+    "updateField", "selectForScreen", "clearAllMonitorSkins",
+    "_connectedScreenNames", "anyActiveSkinWantsBlur", "setBlur"
+  ]
+  vm.runInContext("var engine = this;\n" + fns.map(method).join("\n"), ctx)
+
+  // Per-monitor Frosted enables blur even though Main skin is Capsule.
+  assert.strictEqual(ctx.anyActiveSkinWantsBlur(), true)
+  // Omarchy standard suppresses blur regardless of skins.
+  ctx.standard = true
+  assert.strictEqual(ctx.anyActiveSkinWantsBlur(), false)
+  ctx.standard = false
+
+  // Turning blur off clears it on HDMI-A-1 without creating a stray Main draft.
+  ctx.setBlur(false, "eDP-1")
+  assert.strictEqual(ctx.anyActiveSkinWantsBlur(), false)
+  assert.strictEqual(ctx.hasDraftFor(""), false)
+  assert.strictEqual(ctx.hasDraftFor("HDMI-A-1"), true)
+  assert.strictEqual(ctx.committedSkinFor("HDMI-A-1").blur, false)
+  assert.ok(syncBlurCalls >= 1)
+
+  // Turning blur on while targeting an overridden monitor marks that monitor.
+  ctx.setBlur(true, "HDMI-A-1")
+  assert.strictEqual(ctx.anyActiveSkinWantsBlur(), true)
+  assert.strictEqual(ctx.hasDraftFor(""), false)
+  assert.strictEqual(ctx.committedSkinFor("HDMI-A-1").blur, true)
+
+  // An unplugged display's blur override does not hold blur on for connected screens.
+  ctx.monitorSkins = { "eDP-1": "capsule", "HDMI-A-1": "capsule", "DP-2": "islands" }
+  ctx.monitorDrafts = {}
+  assert.strictEqual(ctx.anyActiveSkinWantsBlur(), false)
+
+  // clearAllMonitorSkins hands all displays back to Main while keeping Main's paste undo.
+  ctx.monitorDrafts = { "HDMI-A-1": P.normalizeSkin({ id: "capsule", radius: 20 }, "capsule", "custom") }
+  ctx.monitorDraftBaseHashes = { "HDMI-A-1": "0123456789abcdef0123456789abcdef" }
+  ctx.clearAllMonitorSkins()
+  assert.strictEqual(JSON.stringify(ctx.monitorSkins), "{}")
+  assert.strictEqual(JSON.stringify(ctx.monitorDrafts), "{}")
+  assert.strictEqual(JSON.stringify(ctx.monitorDraftBaseHashes), "{}")
+  assert.ok(ctx.pasteUndoSnapshots[""])
+  assert.strictEqual(ctx.pasteUndoSnapshots["HDMI-A-1"], undefined)
+  assert.ok(persists >= 1)
+})
+
+test("StudioContent syncInitialScreenTarget lands on overridden host screen", () => {
+  const fs = require("fs")
+  const vm = require("vm")
+  const qml = fs.readFileSync(path.join(__dirname, "..", "StudioContent.qml"), "utf8")
+  const m1 = qml.match(/^  (function resetDisconnectedTarget\(\) \{[\s\S]*?^  \})/m)
+  const m2 = qml.match(/^  (function syncInitialScreenTarget\(\) \{[\s\S]*?^  \})/m)
+  assert.ok(m1 && m2, "missing target helpers in StudioContent.qml")
+  const ctx = vm.createContext({
+    screenTarget: "",
+    hostScreenName: "HDMI-A-1",
+    screenNames: ["eDP-1", "HDMI-A-1"],
+    confirmOverwriteName: "",
+    confirmOverwriteTarget: "",
+    pendingPreview: "",
+    previewTimer: { stop() {} },
+    engine: {
+      overrides: { "HDMI-A-1": true },
+      hasMonitorSkin(name) { return !!this.overrides[name] },
+      clearPreview() {}
+    }
+  })
+  vm.runInContext(m1[1] + "\n" + m2[1], ctx)
+
+  // Host screen has its own override -> Studio opens targeting it.
+  ctx.syncInitialScreenTarget()
+  assert.strictEqual(ctx.screenTarget, "HDMI-A-1")
+
+  // Host screen inherits Main -> stays on Main ("").
+  ctx.screenTarget = ""
+  ctx.hostScreenName = "eDP-1"
+  ctx.syncInitialScreenTarget()
+  assert.strictEqual(ctx.screenTarget, "")
+})
+
+test("Bar.qml restricts clear-bar transparency to Omarchy standard mode", () => {
+  const fs = require("fs")
+  const barQml = fs.readFileSync(path.join(__dirname, "..", "Bar.qml"), "utf8")
+  assert.ok(/readonly property bool screenTransparent:\s*pskin\.standard && root\.transparent/.test(barQml))
+  const surfaceBlocks = barQml.match(/SkinSurface\s*\{[\s\S]*?\n\s*\}/g) || []
+  assert.strictEqual(surfaceBlocks.length, 7, "expected 7 SkinSurface instances in Bar.qml")
+  for (const block of surfaceBlocks) {
+    assert.ok(/transparent:\s*barWindow\.screenTransparent/.test(block), "SkinSurface must use barWindow.screenTransparent")
+    assert.ok(!/transparent:\s*root\.transparent/.test(block), "SkinSurface must not bind root.transparent directly")
+  }
+  assert.ok(/screenBarForeground:\s*\(pskin\.standard && root\.useTransparentForeground\)/.test(barQml))
+  assert.ok(/style !== "plain" && !\(slot\.window && slot\.window\.screenTransparent\)/.test(barQml))
+})
+
 console.log("SkinParser: " + passed + " tests passed")
