@@ -1,14 +1,14 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Barcraft
+# Barcraft Bar
 
 [![CI](https://github.com/thepixelgardener-create/barcraft/actions/workflows/ci.yml/badge.svg)](https://github.com/thepixelgardener-create/barcraft/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/thepixelgardener-create/barcraft)](https://github.com/thepixelgardener-create/barcraft/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**The skinnable bar for Omarchy.**
+**Ship a matching bar with your Omarchy theme — recipients keep their own widgets.**
 
-Barcraft (`thepixelgardener.barcraft`) layers a zero-motion skin engine and keyboard-driven Studio onto Omarchy's own bar. Every built-in and third-party `bar-widget`, popup, drag-and-drop layout, and multi-monitor setup keeps working unchanged, while settings live in `shell.json` and `"auto"` tokens follow your Omarchy theme and Hyprland geometry.
+Barcraft Bar (`thepixelgardener.barcraft`) is a skinnable full-bar replacement built directly on Omarchy's own bar. Theme authors can drop an optional `[bar-skin]` TOML file into a theme so anyone who switches to it gets the matching bar design automatically, while keeping their own widgets, popups, drag-and-drop layout, and per-monitor overrides. Settings live in `shell.json`, and `"auto"` tokens follow your Omarchy theme and Hyprland geometry.
 
 ![Barcraft Studio live-switching across all built-in skins](assets/barcraft-demo.webp)
 
@@ -61,6 +61,15 @@ From a local checkout: `ln -s "$PWD" ~/.config/omarchy/plugins/thepixelgardener.
 omarchy bar use omarchy.bar
 omarchy plugin remove thepixelgardener.barcraft
 ```
+
+## Compatibility
+
+Tested on **Omarchy 4.6** (`4.6.0.r8743`), **Quickshell 0.3.2**, **Qt 6.12.1**, and **Hyprland 0.57.2**:
+
+- **Stock bar & widgets:** all built-in widgets, popups, tooltips, drag-to-reorder, tray drawer, top/bottom/left/right edges, multi-monitor setups, Clear Bar + speckle mist in **Omarchy standard**, Quake console (`special:qconsole`) transitions, seamless restart cover (`drawn()`), and fullscreen/lock widget pausing (`underFullscreen`, `sessionLocked`).
+- **Layout tools:** writes and reads Omarchy's own `bar.layout` in `shell.json`, so external layout editors such as **Settings Manager** work alongside Barcraft skins.
+- **Third-party `bar-widget` plugins:** standalone, IPC, command, and popup widgets run identically to stock. Per Omarchy's shell security model (`pluginShellForBarEntry`), replacement bars receive a service-less facade rather than another plugin's live `Service.qml`, so third-party widgets that require a companion background service via `bar.shell` only expose that service on `omarchy.bar`.
+- **Clean exit:** `omarchy bar use omarchy.bar` (or `omarchy bar reset`) returns immediately to the stock bar and preserves your `bar.background` setting (including Omarchy 4.6's default Clear Bar).
 
 ## Making Skins
 

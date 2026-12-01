@@ -73,8 +73,9 @@ omarchy-shell barcraft doctor                          # health report
 
 ```bash
 node tests/barmodel.test.js                            # fullscreen input model and first-run Studio button placement
-node tests/skinparser.test.js                          # parser, diagnostics, TOML, shell.json state, menu block, icon tokens
+node tests/skinparser.test.js                          # parser, diagnostics, TOML, shell.json state, menu block, icon tokens, blur sync
 node tests/skinstore.test.js                           # atomic file I/O, failed delete, external edits, rename rollback, slow-save guards
+./scripts/qmllint.sh                                   # Qt 6 qmllint gate matching Omarchy's shell/.qmllint.ini
 QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input tests
 omarchy plugin validate .
 omarchy agent look plugin .
@@ -84,18 +85,20 @@ scripts/sync-upstream.sh                               # 3-way merge Omarchy's b
 
 ### Architecture notes
 
-- **Vendored UI kit**: `kit/` tracks [omacom/omarchy-ui](https://github.com/omacom/omarchy-ui) at a pinned revision (`kit/KIT_REV`). `KitTheme.qml` bridges shell theme colors through `kit/Theme/ThemeSource.qml` (no C++ required). Update with `node tools/vendor-kit.js /path/to/omarchy-ui`.
+- **Vendored UI kit**: `kit/` tracks [omacom/omarchy-ui](https://github.com/omacom/omarchy-ui) at a pinned revision (`kit/KIT_REV`, `9d853ab`). `KitTheme.qml` bridges shell theme colors through `kit/Theme/ThemeSource.qml` (no C++ required) and loads lazily in `BarWidget.qml` only while Studio is open. Update with `node tools/vendor-kit.js /path/to/omarchy-ui`.
 - **Safe text input**: text fields use `LineField.qml` instead of Qt's `TextInput` to avoid Qt 6.12.0's clipboard-read stall inside the shell.
-- **Upstream bar sync**: `Bar.qml` and `BarModel.js` layer Barcraft onto Omarchy's bar (`upstream/VERSION` + `upstream/*.orig`). After an Omarchy update, run `scripts/sync-upstream.sh` (and `--mark-synced` after resolving any conflict).
+- **Upstream bar sync**: `Bar.qml` layers Barcraft onto Omarchy's bar (`upstream/VERSION` + `upstream/*.orig`, synced to Omarchy `4.6.0.r8743`), while `BarModel.js` stays identical to upstream (`BarcraftLayout.js` holds Barcraft's Studio button placement logic). After an Omarchy update, run `scripts/sync-upstream.sh` (and `--mark-synced` after resolving any conflict).
 - **Engine lookup**: `BarWidget.qml` locates `barcraftEngine` by walking up its parent bar strip instead of a `.pragma library`, since Omarchy loads bar and widget entry points under distinct QML URLs.
 
 | File | Role |
 | --- | --- |
-| [`SkinParser.js`](../SkinParser.js) | TOML subset, diagnostics, validation, built-in skins, `shell.json` state, menu block, icon tokens |
-| [`SkinStore.qml`](../SkinStore.qml) | Verified atomic file I/O, saved-skin scanning, and `inotifywait` directory watching |
-| [`SkinEngine.qml`](../SkinEngine.qml) | State, per-monitor drafts & saving, live previews, blur sync, clipboard, doctor |
+| [`SkinParser.js`](../SkinParser.js) | TOML subset, diagnostics, validation, built-in skins, theme palette parsing, `shell.json` state |
+| [`OmarchyFiles.js`](../OmarchyFiles.js) | Verified file I/O & scanner scripts, `shell.toml` icon tokens, `omarchy-menu.jsonc` block, hook digests, semver |
+| [`BarcraftLayout.js`](../BarcraftLayout.js) | First-run Studio button placement & `restoreButton` layout helpers (keeps `BarModel.js` zero-diff from upstream) |
+| [`SkinStore.qml`](../SkinStore.qml) | Verified atomic file I/O, saved-skin scanning, and `setpriv --pdeathsig` `inotifywait` directory watching |
+| [`SkinEngine.qml`](../SkinEngine.qml), [`BarcraftIntegrations.qml`](../BarcraftIntegrations.qml) | State, per-monitor drafts & saving, live previews, Clear-Bar-safe blur sync, clipboard, doctor, menu/hook/icon/update integrations |
 | [`SkinLook.qml`](../SkinLook.qml) | Resolved colors & geometry (`"auto"` included) per bar surface and thumbnail |
-| [`Bar.qml`](../Bar.qml), [`BarcraftHost.qml`](../BarcraftHost.qml), [`BarAutoHide.qml`](../BarAutoHide.qml), [`SkinSurface.qml`](../SkinSurface.qml) | Omarchy's bar with strip-sized resize-settling surfaces, extracted engine/IPC host, auto-hide sensor, and skinned surfaces |
-| [`BarWidget.qml`](../BarWidget.qml), [`StudioContent.qml`](../StudioContent.qml), [`StudioSkinCard.qml`](../StudioSkinCard.qml) | Bar pill widget, keyboard-driven Studio panel, and skin card tile |
+| [`Bar.qml`](../Bar.qml), [`BarcraftHost.qml`](../BarcraftHost.qml), [`BarAutoHide.qml`](../BarAutoHide.qml), [`SkinSurface.qml`](../SkinSurface.qml) | Omarchy 4.6 bar (`drawn()`, `BarMistPanel`, Quake console, `underFullscreen`, `sessionLocked`), engine/IPC host, auto-hide sensor, and skinned surfaces |
+| [`BarWidget.qml`](../BarWidget.qml), [`StudioContent.qml`](../StudioContent.qml), [`Studio*Tab.qml`](../StudioColorsTab.qml), [`StudioSkinCard.qml`](../StudioSkinCard.qml) | Bar pill widget, keyboard-driven Studio shell, lazy-loaded secondary tabs, shared Studio rows, and skin card tile |
 | [`BarArtLayer.qml`](../BarArtLayer.qml), [`BarBezelOverlay.qml`](../BarBezelOverlay.qml), [`SkinThumbnail.qml`](../SkinThumbnail.qml) | Still art renderer, 3D bezels, and live Studio card previews |
-| [`kit/`](../kit/), [`KitTheme.qml`](../KitTheme.qml), [`LineField.qml`](../LineField.qml) | Vendored Omarchy UI kit, theme bridge, and clipboard-safe line input |
+| [`kit/`](../kit/), [`KitTheme.qml`](../KitTheme.qml), [`LineField.qml`](../LineField.qml) | Vendored Omarchy UI kit, lazy theme bridge, and clipboard-safe line input |
