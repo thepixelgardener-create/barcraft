@@ -84,14 +84,14 @@ Item {
 
   Rectangle {
     visible: autoHide.accentHairline && autoHide.effectivelyHidden
-    anchors.horizontalCenter: autoHide.vertical ? undefined : parent.horizontalCenter
-    anchors.verticalCenter: autoHide.vertical ? parent.verticalCenter : undefined
-    anchors.top: autoHide.position === "top" ? parent.top : undefined
-    anchors.bottom: autoHide.position === "bottom" ? parent.bottom : undefined
-    anchors.left: autoHide.position === "left" ? parent.left : undefined
-    anchors.right: autoHide.position === "right" ? parent.right : undefined
     width: autoHide.vertical ? 2 : Math.min(parent.width * 0.24, Style.space(220))
     height: autoHide.vertical ? Math.min(parent.height * 0.24, Style.space(220)) : 2
+    x: autoHide.vertical
+      ? (autoHide.position === "right" ? parent.width - width : 0)
+      : Math.round((parent.width - width) / 2)
+    y: autoHide.vertical
+      ? Math.round((parent.height - height) / 2)
+      : (autoHide.position === "bottom" ? parent.height - height : 0)
     radius: 1
     color: autoHide.accentColor
     opacity: 0.72

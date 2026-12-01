@@ -1,9 +1,11 @@
-// Regression tests for BarModel.js (fullscreen input check and first-run
-// Studio button placement). Run: node tests/barmodel.test.js
+// Regression tests for BarModel.js (fullscreen input check) and
+// BarcraftLayout.js (first-run Studio button placement).
+// Run: node tests/barmodel.test.js
 "use strict"
 const assert = require("assert")
 const path = require("path")
 const M = require(path.join(__dirname, "..", "BarModel.js"))
+const L = require(path.join(__dirname, "..", "BarcraftLayout.js"))
 
 let passed = 0
 function test(name, fn) {
@@ -87,7 +89,7 @@ test("fullscreenOn: maximized window (bit 2 unset) and workspace without fullscr
 
 test("placeStudioButton: missing bar.layout keeps stock widgets and appends the button to right", () => {
   const config = { version: 1, bar: { id: "thepixelgardener.barcraft" } }
-  const out = M.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT)
+  const out = L.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT)
   assert.ok(out !== null)
   assert.deepStrictEqual(out.bar.layout.left.map(e => e.id), ["omarchy.menu", "omarchy.workspaces"])
   assert.deepStrictEqual(out.bar.layout.center.map(e => e.id), ["omarchy.clock"])
@@ -97,7 +99,7 @@ test("placeStudioButton: missing bar.layout keeps stock widgets and appends the 
   )
   assert.strictEqual(out.bar.barcraft.studioButtonPlaced, true)
   // Running again is a no-op.
-  assert.strictEqual(M.placeStudioButton(out, "thepixelgardener.barcraft", STOCK_LAYOUT), null)
+  assert.strictEqual(L.placeStudioButton(out, "thepixelgardener.barcraft", STOCK_LAYOUT), null)
 })
 
 test("placeStudioButton: customized layout preserves widget order and appends button to right", () => {
@@ -115,7 +117,7 @@ test("placeStudioButton: customized layout preserves widget order and appends bu
       }
     }
   }
-  const out = M.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT)
+  const out = L.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT)
   assert.ok(out !== null)
   assert.deepStrictEqual(out.bar.layout.left, [{ id: "omarchy.workspaces" }, { id: "custom.widget", opt: 1 }])
   assert.deepStrictEqual(
@@ -140,13 +142,13 @@ test("placeStudioButton: button already placed anywhere is not duplicated", () =
       }
     }
   }
-  const out = M.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT)
+  const out = L.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT)
   assert.ok(out !== null)
   assert.deepStrictEqual(out.bar.layout.left.map(e => e.id), ["thepixelgardener.barcraft", "omarchy.workspaces"])
   assert.deepStrictEqual(out.bar.layout.right.map(e => e.id), ["omarchy.power"])
   assert.strictEqual(out.bar.barcraft.studioButtonPlaced, true)
   // Second pass with flag set returns null.
-  assert.strictEqual(M.placeStudioButton(out, "thepixelgardener.barcraft", STOCK_LAYOUT), null)
+  assert.strictEqual(L.placeStudioButton(out, "thepixelgardener.barcraft", STOCK_LAYOUT), null)
 })
 
 test("placeStudioButton: upgrading from 0.7 (bar.barcraft without flag) sets flag and leaves layout untouched", () => {
@@ -165,7 +167,7 @@ test("placeStudioButton: upgrading from 0.7 (bar.barcraft without flag) sets fla
       barcraft: { skin: "statusline", followTheme: false }
     }
   }
-  const out = M.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT)
+  const out = L.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT)
   assert.ok(out !== null)
   assert.strictEqual(out.bar.barcraft.studioButtonPlaced, true)
   assert.strictEqual(out.bar.barcraft.skin, "statusline")
@@ -190,16 +192,16 @@ test("placeStudioButton: with flag set and button removed, button stays removed 
     }
   }
   // Normal startup does nothing.
-  assert.strictEqual(M.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT), null)
+  assert.strictEqual(L.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT), null)
   assert.deepStrictEqual(config.bar.layout.right.map(e => e.id), ["omarchy.power"])
 
   // Explicit restoreButton ({ force: true }) puts it back.
-  const restored = M.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT, { force: true })
+  const restored = L.placeStudioButton(config, "thepixelgardener.barcraft", STOCK_LAYOUT, { force: true })
   assert.ok(restored !== null)
   assert.deepStrictEqual(restored.bar.layout.right.map(e => e.id), ["omarchy.power", "thepixelgardener.barcraft"])
 
   // Calling restoreButton again when already on bar is a no-op.
-  assert.strictEqual(M.placeStudioButton(restored, "thepixelgardener.barcraft", STOCK_LAYOUT, { force: true }), null)
+  assert.strictEqual(L.placeStudioButton(restored, "thepixelgardener.barcraft", STOCK_LAYOUT, { force: true }), null)
 })
 
 test("placeStudioButton: restore moves a button stranded in the drawer of a tray that is gone", () => {
@@ -207,8 +209,8 @@ test("placeStudioButton: restore moves a button stranded in the drawer of a tray
     left: [{ id: "omarchy.menu" }], centerBegin: [], center: [], centerEnd: [],
     right: [{ id: "omarchy.audio" }], tray: [{ id: "thepixelgardener.barcraft" }]
   } } }
-  assert.strictEqual(M.studioButtonPlacement(config.bar.layout, "thepixelgardener.barcraft").reachable, false)
-  assert.ok(M.placeStudioButton(config, "thepixelgardener.barcraft", null, { force: true }))
+  assert.strictEqual(L.studioButtonPlacement(config.bar.layout, "thepixelgardener.barcraft").reachable, false)
+  assert.ok(L.placeStudioButton(config, "thepixelgardener.barcraft", null, { force: true }))
   assert.deepStrictEqual(config.bar.layout.tray, [])
   assert.deepStrictEqual(config.bar.layout.right.map(e => e.id), ["omarchy.audio", "thepixelgardener.barcraft"])
 
@@ -216,12 +218,12 @@ test("placeStudioButton: restore moves a button stranded in the drawer of a tray
   const withTray = { bar: { barcraft: { studioButtonPlaced: true }, layout: {
     right: [{ id: "omarchy.tray" }], tray: [{ id: "thepixelgardener.barcraft" }]
   } } }
-  assert.strictEqual(M.placeStudioButton(withTray, "thepixelgardener.barcraft", null, { force: true }), null)
+  assert.strictEqual(L.placeStudioButton(withTray, "thepixelgardener.barcraft", null, { force: true }), null)
 })
 
 test("placeStudioButton: missing layout without a readable stock layout writes nothing", () => {
   const config = { bar: { id: "thepixelgardener.barcraft" } }
-  assert.strictEqual(M.placeStudioButton(config, "thepixelgardener.barcraft", () => null), null)
+  assert.strictEqual(L.placeStudioButton(config, "thepixelgardener.barcraft", () => null), null)
   assert.strictEqual(config.bar.layout, undefined)
   assert.strictEqual(config.bar.barcraft, undefined)
 })
@@ -230,10 +232,10 @@ test("placeStudioButton: the stock layout is only read when bar.layout is missin
   let reads = 0
   const fallback = () => { reads++; return { right: [{ id: "omarchy.power" }] } }
   const present = { bar: { layout: { right: [{ id: "omarchy.audio" }] } } }
-  assert.ok(M.placeStudioButton(present, "thepixelgardener.barcraft", fallback))
+  assert.ok(L.placeStudioButton(present, "thepixelgardener.barcraft", fallback))
   assert.strictEqual(reads, 0)
   const missing = { bar: {} }
-  assert.ok(M.placeStudioButton(missing, "thepixelgardener.barcraft", fallback))
+  assert.ok(L.placeStudioButton(missing, "thepixelgardener.barcraft", fallback))
   assert.strictEqual(reads, 1)
   assert.deepStrictEqual(missing.bar.layout.right.map(e => e.id), ["omarchy.power", "thepixelgardener.barcraft"])
 })

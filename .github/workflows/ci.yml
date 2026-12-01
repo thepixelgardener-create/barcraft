@@ -94,6 +94,9 @@ jobs:
             libegl1 \
             libxkbcommon0
 
+      - name: Lint QML files (qmllint)
+        run: bash scripts/qmllint.sh
+
       - name: Run Qt Quick tests (offscreen)
         env:
           QT_QPA_PLATFORM: offscreen

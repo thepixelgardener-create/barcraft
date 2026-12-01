@@ -42,8 +42,8 @@ Item {
 
   // Explicit user-triggered Barcraft update check state:
   // "idle" | "checking" | "uptodate" | "available" | "ahead" | "error"
-  property string updateState: "idle"
-  property string remoteVersion: ""
+  readonly property alias updateState: integrations.updateState
+  readonly property alias remoteVersion: integrations.remoteVersion
 
   property bool isPrimary: true
   // Handed in by the bar: the shell's config facade (writes shell.json),
@@ -63,6 +63,12 @@ Item {
   // per-monitor choices and drafts stay put for when it goes off again.
   property bool standard: false
   property bool studioButtonPlaced: false
+  // User's Omarchy bar.background ("none" or "opaque") captured before
+  // Barcraft enables Glass blur, so leaving a blurry skin or switching to
+  // Omarchy standard restores Omarchy 4.6's default Clear Bar instead of
+  // clobbering it to opaque.
+  property string preBlurBackground: ""
+  onStandardChanged: if (isPrimary && settled) Qt.callLater(engine.syncBlur)
   // Open Studio panels editing this engine. While any is open the bar holds
   // its surface still, so live resizes don't blank the strip (Bar.qml).
   property int studioHolds: 0
@@ -696,23 +702,63 @@ Item {
 
   // Standard leaves blur to Omarchy's own background setting.
   readonly property bool committedBlur: {
-    revision
+    if (revision < 0) return false
     var _ms = monitorSkins
     var _md = monitorDrafts
     var _cs = committedSkin
     var _st = standard
     var _sc = Quickshell.screens
+    void _ms; void _md; void _cs; void _st; void _sc
     return anyActiveSkinWantsBlur()
   }
   onCommittedBlurChanged: if (isPrimary && settled) Qt.callLater(engine.syncBlur)
 
+  function currentOmarchyBackground() {
+    var cfg = barConfig && typeof barConfig === "object" ? barConfig : null
+    if (cfg) {
+      var bg = String(cfg.background || "")
+      if (bg === "none" || bg === "glassy" || bg === "opaque") return bg
+      if (cfg.transparent === false) return "opaque"
+      if (cfg.transparent === true) return "none"
+    }
+    if (barGlassy) return "glassy"
+    if (barTransparent) return "none"
+    return "none"
+  }
+
   function syncBlur() {
-    if (!isPrimary || standard) return
+    if (!isPrimary) return
+    var currentBg = currentOmarchyBackground()
+    if (standard) {
+      if (preBlurBackground && currentBg === "glassy") {
+        var restoreStd = preBlurBackground
+        preBlurBackground = ""
+        persistDebounce.restart()
+        runCommand(["omarchy-bar", "background", restoreStd])
+      }
+      return
+    }
     var want = committedBlur
-    if (want === barGlassy) return
-    // A clear bar the user picked stays clear; only asking for blur changes it.
-    if (!want && barTransparent) return
-    runCommand(["omarchy-bar", "background", want ? "glassy" : "opaque"])
+    if (want) {
+      if (currentBg === "glassy") return
+      if (currentBg === "none" || currentBg === "opaque") {
+        preBlurBackground = currentBg
+        persistDebounce.restart()
+      }
+      runCommand(["omarchy-bar", "background", "glassy"])
+      return
+    }
+    if (currentBg !== "glassy") {
+      if (preBlurBackground) {
+        preBlurBackground = ""
+        persistDebounce.restart()
+      }
+      return
+    }
+    var restore = (preBlurBackground === "none" || preBlurBackground === "opaque") ? preBlurBackground : "opaque"
+    preBlurBackground = ""
+    persistDebounce.restart()
+    runCommand(["omarchy-bar", "background", restore])
   }
 
   function setPref(key, value) {
@@ -1152,6 +1198,7 @@ Item {
       prefs, monitorSkins, standard, monitorDrafts,
       {
         studioButtonPlaced: studioButtonPlaced,
+        preBlurBackground: preBlurBackground,
         draftBaseHash: hasCustomDraft ? draftBaseHash : "",
         monitorDraftBaseHashes: monitorDraftBaseHashes
       }))
@@ -1216,6 +1263,7 @@ Item {
     followTheme = st.followTheme
     standard = !!st.standard
     studioButtonPlaced = !!st.studioButtonPlaced
+    preBlurBackground = st.preBlurBackground || ""
     prefs = st.prefs
     monitorSkins = st.monitors || ({})
     monitorDrafts = st.monitorDrafts || ({})
@@ -1239,6 +1287,7 @@ Item {
       st.activeSkinId, st.followTheme, st.draft, st.prefs, st.monitors, st.standard, st.monitorDrafts,
       {
         studioButtonPlaced: st.studioButtonPlaced,
+        preBlurBackground: st.preBlurBackground,
         draftBaseHash: st.draftBaseHash,
         monitorDraftBaseHashes: st.monitorDraftBaseHashes
       }))
@@ -1459,134 +1508,53 @@ Item {
     function onShellValuesChanged() { themeColorsView.reload() }
   }
 
-  // ---- Omarchy integration: menu entries and the post-update check --------
+  // ---- Omarchy integration: menu entries, update hook, icon tokens, updates
 
   Translations {
     id: strings
     directory: Qt.resolvedUrl("i18n")
   }
 
-  function menuEntries() {
-    var parent = "appearance.top-bar.barcraft"
-    var pill = "󰍜"
-    var check = function(id) { return "[[ $(omarchy-shell -q barcraft current) == " + shellQuoteSingle(id) + " ]]" }
-    var rows = [
-      [parent, { icon: pill, label: "Barcraft", when: "omarchy-shell barcraft ping >/dev/null 2>&1" }],
-      [parent + ".studio", { icon: "󰏘", label: strings.t("menu.studio"), action: "omarchy-shell shell toggle thepixelgardener.barcraft" }],
-      [parent + ".standard", { icon: "󰍜", label: strings.t("label.standard"), checked: check("standard"), action: "omarchy-shell barcraft setSkin standard" }]
-    ]
-    if (themeSkin) rows.push([parent + ".theme", { icon: "󰏘", label: strings.t("card.theme"), checked: check("theme"), action: "omarchy-shell barcraft setSkin theme" }])
-    for (var i = 0; i < builtinSkins.length; i++) {
-      var b = builtinSkins[i]
-      if (!/^[a-z0-9_-]+$/.test(String(b.id || ""))) continue
-      rows.push([parent + "." + b.id, { icon: b.category === "wild" ? "󰏘" : "󰍜", label: b.name, checked: check(b.id), action: "omarchy-shell barcraft setSkin " + shellQuoteSingle(b.id) }])
-    }
-    return rows
+  readonly property real committedIconScale: standard ? 1 : (committedSkin ? Number(committedSkin.iconScale || 1) : 1)
+
+  function disableUpdateCheckPref() {
+    if (!prefs || !prefs.updateCheck) return
+    var nextPrefs = {}
+    for (var k in prefs) nextPrefs[k] = prefs[k]
+    nextPrefs.updateCheck = false
+    prefs = SkinParser.normalizePrefs(nextPrefs)
+    persistDebounce.restart()
   }
 
-  function shellQuoteSingle(text) {
-    return "'" + String(text).replace(/\0/g, "").replace(/'/g, "'\\''") + "'"
+  BarcraftIntegrations {
+    id: integrations
+    engine: engine
+    store: store
+    strings: strings
+    isPrimary: engine.isPrimary
+    settled: engine.settled
+    pluginDir: engine.pluginDir
+    pluginVersion: engine.pluginVersion
+    userShellTomlPath: engine.userShellTomlPath
+    menuExtensionPath: engine.menuExtensionPath
+    updateHookPath: engine.updateHookPath
+    repositoryUrl: engine.repositoryUrl
+    issuesUrl: engine.issuesUrl
+    shareSkinsUrl: engine.shareSkinsUrl
+    remoteManifestUrl: engine.remoteManifestUrl
+    committedIconScale: engine.committedIconScale
+    onNotice: function(key, arg, isError) { engine.notice(key, arg, isError) }
   }
 
-  function updateHookScript() {
-    return SkinParser.updateHookScript(pluginDir, strings.t("hook.changed"), Qt.md5)
-  }
-
-  function legacyUpdateHookScripts() {
-    return SkinParser.legacyUpdateHookScripts(pluginDir)
-  }
-
-  property bool _menuSyncBusy: false
-  property bool _menuSyncAgain: false
-  property bool _hookSyncBusy: false
-  property bool _hookSyncAgain: false
-  property bool _iconSyncBusy: false
-  property bool _iconSyncAgain: false
-
-  function syncIntegration() {
-    if (!isPrimary || !settled) return
-    syncMenu()
-    syncUpdateHook()
-  }
-
-  function syncMenu() {
-    if (!isPrimary || !settled) return
-    if (_menuSyncBusy) {
-      _menuSyncAgain = true
-      return
-    }
-    _menuSyncBusy = true
-    _menuSyncAgain = false
-    var want = !!prefs.omarchyMenu
-
-    store.editSharedFile(menuExtensionPath, function(current) {
-      if (!want && current.indexOf("barcraft:begin") < 0) return null
-      return SkinParser.applyMenuBlock(current, want ? engine.menuEntries() : null)
-    }, function() {
-      engine._menuSyncBusy = false
-      if (engine._menuSyncAgain) Qt.callLater(engine.syncMenu)
-    })
-  }
-
-  function syncUpdateHook() {
-    if (!isPrimary || !settled) return
-    if (_hookSyncBusy) {
-      _hookSyncAgain = true
-      return
-    }
-    _hookSyncBusy = true
-    _hookSyncAgain = false
-    var want = !!prefs.updateCheck
-
-    function finish() {
-      engine._hookSyncBusy = false
-      if (engine._hookSyncAgain) Qt.callLater(engine.syncUpdateHook)
-    }
-
-    store.readTextFile(updateHookPath, function(status, text) {
-      if (status === "missing") {
-        if (!want) {
-          finish()
-          return
-        }
-        store.writeFile(engine.updateHookPath, engine.updateHookScript(), function() { finish() },
-          { expect: "missing", chmodExec: true })
-        return
-      }
-
-      var pristine = status === "ok"
-        && SkinParser.isPristineUpdateHook(text, Qt.md5, engine.legacyUpdateHookScripts())
-      if (pristine && !want) {
-        store.removeFileIfUnchanged(engine.updateHookPath, Qt.md5(text), function() { finish() })
-        return
-      }
-      if (pristine) {
-        var desired = engine.updateHookScript()
-        if (text === desired) {
-          finish()
-          return
-        }
-        store.writeFile(engine.updateHookPath, desired, function() { finish() },
-          { expect: Qt.md5(text), chmodExec: true })
-        return
-      }
-      if (!want) {
-        finish()
-        return
-      }
-
-      console.warn("Barcraft: keeping existing " + updateHookPath + " (not Barcraft's, or edited since)")
-      if (engine.prefs.updateCheck) {
-        var nextPrefs = {}
-        for (var k in engine.prefs) nextPrefs[k] = engine.prefs[k]
-        nextPrefs.updateCheck = false
-        engine.prefs = SkinParser.normalizePrefs(nextPrefs)
-        persistDebounce.restart()
-      }
-      engine.notice("status.hookConflict", "post-update.d/barcraft-sync", true)
-      finish()
-    })
-  }
+  function syncIntegration() { integrations.syncAll() }
+  function syncMenu() { integrations.syncMenu() }
+  function syncUpdateHook() { integrations.syncUpdateHook() }
+  function applyIconScale() { integrations.applyIconScale() }
+  function checkForUpdates() { integrations.checkForUpdates() }
+  function requestPluginUpdate() { integrations.requestPluginUpdate() }
+  function openRepository() { integrations.openRepository() }
+  function openIssues() { integrations.openIssues() }
+  function openShareSkins() { integrations.openShareSkins() }
 
   // A plain-text health report: `omarchy-shell barcraft doctor`.
   function doctor() {
@@ -1610,13 +1578,14 @@ Item {
     for (var dScreen in monitorDrafts) {
       if (!seenScreens[dScreen]) mons.push(dScreen + "=draft(" + monitorDrafts[dScreen].name + ")")
     }
+    var bgLabel = currentOmarchyBackground()
     var lines = [
       "Barcraft " + (manifest && manifest.version ? manifest.version : "?") + " is the active bar",
       "Studio widget on the bar: " + (placed ? "yes" : "no (omarchy-shell barcraft restoreButton)"),
       "Settings: shell.json bar.barcraft" + (configBlock ? "" : " (not written yet: still the defaults)") + (migrated ? ", moved from barcraft.toml" : ""),
       "Wearing: " + currentName() + " (" + currentId() + ")" + (standard ? ", Omarchy standard on" : ""),
       "Per-monitor skins: " + (mons.length ? mons.join(", ") : "none"),
-      "Blur: skin " + (committedBlur ? "wants it" : "doesn't") + ", Omarchy background is " + (barTransparent ? "clear" : (barGlassy ? "glassy" : "opaque")),
+      "Blur: skin " + (committedBlur ? "wants it" : "doesn't") + ", Omarchy background is " + (bgLabel === "none" ? "clear" : bgLabel),
       "Icon size: " + Math.round(committedIconScale * 100) + "%" + (Math.abs(committedIconScale - 1) > 0.001 ? " via [bar] tokens in ~/.config/omarchy/shell.toml" : ""),
       "Saved skins: " + userSkins.length + " in " + userSkinsDir
         + (truncatedSkinCount > 0
@@ -1649,38 +1618,6 @@ Item {
       for (var dl = 0; dl < diagLines.length; dl++) lines.push(diagLines[dl])
     }
     return lines.join("\n")
-  }
-
-  // ---- Icon size: Omarchy's [bar] icon tokens in ~/.config/omarchy/shell.toml
-
-  readonly property real committedIconScale: standard ? 1 : (committedSkin ? Number(committedSkin.iconScale || 1) : 1)
-  onCommittedIconScaleChanged: if (isPrimary && settled) iconScaleDebounce.restart()
-
-  Timer {
-    id: iconScaleDebounce
-    interval: 450
-    repeat: false
-    onTriggered: engine.applyIconScale()
-  }
-
-  function applyIconScale() {
-    if (!isPrimary || !settled) return
-    if (_iconSyncBusy) {
-      _iconSyncAgain = true
-      return
-    }
-    _iconSyncBusy = true
-    _iconSyncAgain = false
-    var targetScale = committedIconScale
-    var reset = Math.abs(targetScale - 1) < 0.001
-
-    store.editSharedFile(userShellTomlPath, function(current) {
-      if (reset && current.indexOf("# barcraft") < 0) return null
-      return SkinParser.applyBarIconOverrides(current, targetScale)
-    }, function() {
-      engine._iconSyncBusy = false
-      if (engine._iconSyncAgain) Qt.callLater(engine.applyIconScale)
-    })
   }
 
   // A paste into a Studio field (LineField asks rather than reading the
@@ -1717,104 +1654,6 @@ Item {
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: engine.importText(text, engine._pasteTarget)
-    }
-  }
-
-  // ---- About & explicit plugin update check --------------------------------
-
-  property string _updatePayload: ""
-  property bool _updateStreamDone: false
-  property bool _updateProcDone: false
-  property int _updateExitCode: -1
-  property bool _updateTimedOut: false
-
-  function checkForUpdates() {
-    if (updateCheckProc.running) return
-    updateState = "checking"
-    remoteVersion = ""
-    _updateTimedOut = false
-    _updatePayload = ""
-    _updateStreamDone = false
-    _updateProcDone = false
-    _updateExitCode = -1
-    updateCheckProc.running = true
-    updateCheckWatchdog.restart()
-  }
-
-  function _finishUpdateCheck() {
-    if (_updateTimedOut || !_updateStreamDone || !_updateProcDone) return
-    updateCheckWatchdog.stop()
-    if (_updateExitCode !== 0) {
-      updateState = "error"
-      notice("status.updateCheckFailed", "", true)
-      return
-    }
-    var remote = SkinParser.parseRemoteManifestVersion(_updatePayload, "thepixelgardener.barcraft")
-    var cmp = remote ? SkinParser.compareSemver(remote, pluginVersion) : null
-    if (!remote || cmp === null) {
-      updateState = "error"
-      notice("status.updateCheckFailed", "", true)
-      return
-    }
-    remoteVersion = remote
-    if (cmp > 0) {
-      updateState = "available"
-      notice("status.updateAvailable", remote, false)
-    } else if (cmp === 0) {
-      updateState = "uptodate"
-      notice("status.updateCurrent", pluginVersion, false)
-    } else {
-      updateState = "ahead"
-      notice("status.updateAhead", pluginVersion, false)
-    }
-  }
-
-  function requestPluginUpdate() {
-    runCommand(["omarchy-launch-floating-terminal-with-presentation", "omarchy plugin update thepixelgardener.barcraft"])
-  }
-
-  function openRepository() {
-    runCommand(["xdg-open", repositoryUrl])
-  }
-
-  function openIssues() {
-    runCommand(["xdg-open", issuesUrl])
-  }
-
-  function openShareSkins() {
-    runCommand(["xdg-open", shareSkinsUrl])
-  }
-
-  Timer {
-    id: updateCheckWatchdog
-    interval: 8000
-    repeat: false
-    onTriggered: {
-      if (!updateCheckProc.running) return
-      engine._updateTimedOut = true
-      updateCheckProc.running = false
-      engine.updateState = "error"
-      engine.notice("status.updateCheckFailed", "", true)
-    }
-  }
-
-  Process {
-    id: updateCheckProc
-    command: ["bash", "-c",
-      "set -o pipefail; curl -fsSL --proto =https --proto-redir =https --tlsv1.2 --connect-timeout 4 --max-redirs 3 --max-time 6 --max-filesize 16384 \"$1\" 2>/dev/null | head -c 16385",
-      "bash", engine.remoteManifestUrl]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        engine._updatePayload = text
-        engine._updateStreamDone = true
-        engine._finishUpdateCheck()
-      }
-    }
-    onExited: function(code) {
-      engine._updateExitCode = code
-      engine._updateProcDone = true
-      engine._finishUpdateCheck()
     }
   }
 

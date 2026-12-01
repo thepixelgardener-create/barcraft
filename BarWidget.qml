@@ -1,7 +1,5 @@
 import QtQuick
-import Quickshell
 import qs.Commons
-import qs.Commons as Commons
 import qs.Ui
 import "SkinParser.js" as SkinParser
 
@@ -112,9 +110,12 @@ BarWidget {
     directory: Qt.resolvedUrl("i18n")
   }
 
-  // The Studio is drawn with the Omarchy UI kit (kit/); this feeds it the
-  // theme the shell draws with.
-  KitTheme {}
+  // Feed the vendored Omarchy UI kit (kit/) only while Studio is open so
+  // multi-monitor bars don't keep idle FileView watchers for closed panels.
+  Loader {
+    active: root.panelOpen
+    sourceComponent: Component { KitTheme {} }
+  }
 
   Component.onCompleted: Qt.callLater(root.locateEngine)
 
@@ -130,8 +131,7 @@ BarWidget {
     fixedHeight: root.vertical ? Style.bar.iconSlot : -1
     tooltipText: {
       var eng = root.skinEngine
-      if (!eng) return barcraftStrings.t("tooltip").arg("")
-      eng.revision
+      if (!eng || eng.revision < 0) return barcraftStrings.t("tooltip").arg("")
       var screenName = root.currentScreenName
       var name = typeof eng.currentName === "function"
         ? eng.currentName(screenName)

@@ -259,15 +259,30 @@ Column {
         border.color: Kit.Color.track
       }
 
+      // Clamped inside the SV square with a concentric two-tone ring (background +
+      // foreground) so it never clips off the edge and stays crisp over both white
+      // and black corners in dark and light themes (matching omarchy-ui 9d853ab).
       Rectangle {
-        x: Math.round(root.sat * svPad.width) - width / 2
-        y: Math.round((1 - root.val) * svPad.height) - height / 2
         width: parent.parent.knob
         height: width
         radius: width / 2
-        color: root.shownColor
-        border.width: Math.max(1, Style.space(2))
-        border.color: Kit.Color.popups.background
+        x: Math.max(0, Math.min(svPad.width - width, Math.round(root.sat * svPad.width - width / 2)))
+        y: Math.max(0, Math.min(svPad.height - height, Math.round((1 - root.val) * svPad.height - height / 2)))
+        color: Kit.Color.background
+
+        Rectangle {
+          anchors.fill: parent
+          anchors.margins: 1
+          radius: width / 2
+          color: Kit.Color.foreground
+
+          Rectangle {
+            anchors.fill: parent
+            anchors.margins: 1
+            radius: width / 2
+            color: root.shownColor
+          }
+        }
       }
 
       MouseArea {

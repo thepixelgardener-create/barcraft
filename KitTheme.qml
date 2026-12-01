@@ -93,6 +93,7 @@ Item {
   FileView {
     id: colorsFile
     path: theme.themeDir + "/colors.toml"
+    blockLoading: true
     watchChanges: true
     printErrors: false
     onLoaded: theme.feed()
@@ -103,6 +104,7 @@ Item {
   FileView {
     id: shellFile
     path: theme.themeDir + "/shell.toml"
+    blockLoading: true
     watchChanges: true
     printErrors: false
     onLoaded: theme.feed()
@@ -113,6 +115,7 @@ Item {
   FileView {
     id: userShellFile
     path: theme.configDir + "/shell.toml"
+    blockLoading: true
     watchChanges: true
     printErrors: false
     onLoaded: theme.feed()
@@ -123,6 +126,7 @@ Item {
   FileView {
     id: nameFile
     path: Quickshell.env("HOME") + "/.local/state/omarchy/current/theme.name"
+    blockLoading: true
     watchChanges: true
     printErrors: false
     onLoaded: theme.feed()
@@ -133,6 +137,7 @@ Item {
   FileView {
     id: languageFile
     path: theme.configDir + "/language"
+    blockLoading: true
     watchChanges: true
     printErrors: false
     onLoaded: theme.feed()

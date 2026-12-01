@@ -1,8 +1,12 @@
-// Regression tests for SkinParser.js. Run: node tests/skinparser.test.js
+// Regression tests for SkinParser.js and OmarchyFiles.js. Run: node tests/skinparser.test.js
 "use strict"
 const assert = require("assert")
 const path = require("path")
-const P = require(path.join(__dirname, "..", "SkinParser.js"))
+const P = Object.assign(
+  {},
+  require(path.join(__dirname, "..", "OmarchyFiles.js")),
+  require(path.join(__dirname, "..", "SkinParser.js"))
+)
 
 let passed = 0
 function test(name, fn) {
@@ -1311,7 +1315,7 @@ test("StudioContent syncInitialScreenTarget lands on overridden host screen", ()
   assert.strictEqual(ctx.screenTarget, "")
 })
 
-test("Bar.qml restricts clear-bar transparency to Omarchy standard mode", () => {
+test("Bar.qml restricts clear-bar transparency, mist, and Quake console blend to Omarchy standard mode", () => {
   const fs = require("fs")
   const barQml = fs.readFileSync(path.join(__dirname, "..", "Bar.qml"), "utf8")
   assert.ok(/readonly property bool screenTransparent:\s*pskin\.standard && root\.transparent/.test(barQml))
@@ -1323,6 +1327,77 @@ test("Bar.qml restricts clear-bar transparency to Omarchy standard mode", () => 
   }
   assert.ok(/screenBarForeground:\s*\(pskin\.standard && root\.useTransparentForeground\)/.test(barQml))
   assert.ok(/style !== "plain" && !\(slot\.window && slot\.window\.screenTransparent\)/.test(barQml))
+  assert.ok(/readonly property bool standardClearActive:\s*requestedTransparent && skin\.standard/.test(barQml))
+  assert.ok(/visible:\s*root\.requestedTransparent && screenStandard && !root\.barHidden/.test(barQml))
+  assert.ok(/visible:\s*opacity > 0 && pskin\.standard && \(barWindow\.screenTransparent \|\| root\.glassy\)/.test(barQml))
+  assert.ok(/function drawn\(\)/.test(barQml))
+  assert.ok(/readonly property bool sessionLocked:\s*root\.sessionLocked/.test(barQml))
+})
+
+test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 Clear Bar", () => {
+  const jsonNone = P.stateToJson("frosted", false, null, {}, {}, false, {}, { preBlurBackground: "none" })
+  assert.strictEqual(jsonNone.preBlurBackground, "none")
+  assert.strictEqual(P.stateFromJson(jsonNone).preBlurBackground, "none")
+
+  const jsonBad = P.stateToJson("frosted", false, null, {}, {}, false, {}, { preBlurBackground: "glassy" })
+  assert.strictEqual(jsonBad.preBlurBackground, undefined)
+  assert.strictEqual(P.stateFromJson({ preBlurBackground: "invalid" }).preBlurBackground, "")
+
+  const fs = require("fs")
+  const vm = require("vm")
+  const engineQml = fs.readFileSync(path.join(__dirname, "..", "SkinEngine.qml"), "utf8")
+  const mBg = engineQml.match(/^  (function currentOmarchyBackground\(\) \{[\s\S]*?^  \})/m)
+  const mSync = engineQml.match(/^  (function syncBlur\(\) \{[\s\S]*?^  \})/m)
+  assert.ok(mBg && mSync, "currentOmarchyBackground and syncBlur must exist in SkinEngine.qml")
+
+  const calls = []
+  const ctx = vm.createContext({
+    isPrimary: true,
+    standard: false,
+    committedBlur: false,
+    barGlassy: false,
+    barTransparent: true,
+    barConfig: { background: "none" },
+    preBlurBackground: "",
+    persistDebounce: { restart() {} },
+    runCommand(argv) { calls.push(Array.from(argv)) }
+  })
+  vm.runInContext(mBg[1] + "\n" + mSync[1], ctx)
+
+  // 1. Floating on default Omarchy 4.6 Clear Bar: leaves background untouched.
+  ctx.syncBlur()
+  assert.deepStrictEqual(calls, [])
+
+  // 2. Switch to Frosted: captures "none" and switches to glassy.
+  ctx.committedBlur = true
+  ctx.syncBlur()
+  assert.strictEqual(ctx.preBlurBackground, "none")
+  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "glassy"])
+  ctx.barConfig = { background: "glassy" }
+  ctx.barGlassy = true
+
+  // 3. Switch back to Floating: restores "none" instead of clobbering to "opaque".
+  ctx.committedBlur = false
+  ctx.syncBlur()
+  assert.strictEqual(ctx.preBlurBackground, "")
+  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "none"])
+  ctx.barConfig = { background: "none" }
+  ctx.barGlassy = false
+
+  // 4. Frosted -> straight to Omarchy standard: also restores "none".
+  ctx.committedBlur = true
+  ctx.syncBlur()
+  ctx.barConfig = { background: "glassy" }
+  ctx.standard = true
+  ctx.syncBlur()
+  assert.strictEqual(ctx.preBlurBackground, "")
+  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "none"])
+
+  // 5. Manual glassy inside Omarchy standard (preBlurBackground === ""): untouched.
+  const before = calls.length
+  ctx.barConfig = { background: "glassy" }
+  ctx.syncBlur()
+  assert.strictEqual(calls.length, before)
 })
 
 console.log("SkinParser: " + passed + " tests passed")

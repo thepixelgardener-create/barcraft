@@ -1,0 +1,462 @@
+// Pure JS helpers for Barcraft's Omarchy filesystem integrations:
+// verified atomic file scripts, skin scanner script, [bar] icon token overrides
+// in ~/.config/omarchy/shell.toml, fenced omarchy-menu.jsonc blocks,
+// post-update hook digests, and strict semver parsing for update checks.
+//
+// No QML imports, so the regression tests in tests/ run it under node.
+
+// Verified atomic file I/O shell scripts shared by SkinStore.qml and tests.
+// Exit codes for WRITE_FILE_SCRIPT:
+//   0 written (and old removed if requested)
+//   1 failed (or rolled back when old could not be removed)
+//   2 target already exists (noClobber)
+//   3 target or old file changed on disk since it was read (expect mismatch)
+//   4 target written, old file could not be removed and rollback failed
+var WRITE_FILE_SCRIPT =
+  "dest=$1; want=$2; noclobber=$3; mkexec=$4; old=$5; expect=$6; expect_old=$7; " +
+  "md5() { md5sum | cut -d' ' -f1; }; " +
+  "rollback() { " +
+  "  if [ \"$noclobber\" = 1 ]; then " +
+  "    if [ ! -e \"$dest\" ] && [ ! -L \"$dest\" ]; then exit \"$1\"; fi; " +
+  "    if [ ! -L \"$dest\" ] && [ -f \"$dest\" ] && [ \"$(md5 < \"$dest\")\" = \"$want\" ]; then " +
+  "      rm -f -- \"$dest\" 2>/dev/null; " +
+  "      [ ! -e \"$dest\" ] && exit \"$1\"; " +
+  "    fi; " +
+  "  fi; " +
+  "  exit 4; " +
+  "}; " +
+  "[ -n \"$dest\" ] && [ ! -L \"$dest\" ] || exit 1; " +
+  "if [ \"$noclobber\" = 1 ] && [ -e \"$dest\" ]; then exit 2; fi; " +
+  "if [ -n \"$old\" ] && [ \"$old\" != \"$dest\" ] && [ -n \"$expect_old\" ]; then " +
+  "  [ ! -L \"$old\" ] && [ -f \"$old\" ] && [ \"$(md5 < \"$old\")\" = \"$expect_old\" ] || exit 3; " +
+  "fi; " +
+  "dir=$(dirname -- \"$dest\"); " +
+  "mkdir -p -- \"$dir\" || exit 1; " +
+  "tmp=$(mktemp \"$dir/.barcraft.XXXXXX\") || exit 1; " +
+  "trap 'rm -f -- \"$tmp\"' EXIT; " +
+  "cat > \"$tmp\" || exit 1; " +
+  "[ \"$(md5 < \"$tmp\")\" = \"$want\" ] || exit 1; " +
+  "if [ ! -L \"$dest\" ] && [ -f \"$dest\" ]; then chmod --reference=\"$dest\" -- \"$tmp\" || exit 1; " +
+  "else m=$(umask); chmod \"$(printf '%o' $(( 0666 & ~m )))\" -- \"$tmp\" || exit 1; fi; " +
+  "if [ \"$mkexec\" = 1 ]; then chmod 0755 -- \"$tmp\" || exit 1; fi; " +
+  "if [ \"$expect\" = missing ]; then ln -- \"$tmp\" \"$dest\" 2>/dev/null || exit 3; " +
+  "elif [ \"$noclobber\" = 1 ]; then ln -- \"$tmp\" \"$dest\" 2>/dev/null || exit 2; " +
+  "else " +
+  "  if [ -n \"$expect\" ]; then " +
+  "    [ ! -L \"$dest\" ] && [ -f \"$dest\" ] && [ \"$(md5 < \"$dest\")\" = \"$expect\" ] || exit 3; " +
+  "  fi; " +
+  "  mv -fT -- \"$tmp\" \"$dest\" || exit 1; " +
+  "fi; " +
+  "rm -f -- \"$tmp\"; trap - EXIT; " +
+  "[ ! -L \"$dest\" ] && [ -f \"$dest\" ] && [ \"$(md5 < \"$dest\")\" = \"$want\" ] || exit 1; " +
+  "if [ -n \"$old\" ] && [ \"$old\" != \"$dest\" ]; then " +
+  "  if [ -L \"$old\" ] || { [ -e \"$old\" ] && [ ! -f \"$old\" ]; }; then rollback 1; fi; " +
+  "  if [ -n \"$expect_old\" ]; then " +
+  "    if [ ! -f \"$old\" ] || [ \"$(md5 < \"$old\")\" != \"$expect_old\" ]; then rollback 3; fi; " +
+  "  fi; " +
+  "  if [ -f \"$old\" ]; then " +
+  "    rm -- \"$old\" 2>/dev/null; " +
+  "    if [ -e \"$old\" ]; then rollback 1; fi; " +
+  "  fi; " +
+  "fi"
+
+// Removes one or more regular non-symlink skin files and verifies none remain.
+// Exit codes: 0 removed (or already absent), 1 failed to remove / symlink.
+var REMOVE_SKIN_FILES_SCRIPT =
+  "rc=0; " +
+  "for p in \"$@\"; do " +
+  "  [ -n \"$p\" ] || continue; " +
+  "  if [ -L \"$p\" ]; then rc=1; continue; fi; " +
+  "  if [ ! -e \"$p\" ]; then continue; fi; " +
+  "  if [ ! -f \"$p\" ]; then rc=1; continue; fi; " +
+  "  rm -- \"$p\" 2>/dev/null; " +
+  "  if [ -e \"$p\" ]; then rc=1; fi; " +
+  "done; " +
+  "exit \"$rc\""
+
+// Removes a regular file only while it still has the expected MD5.
+// Exit codes: 0 removed, 3 missing or changed, 1 failed.
+var REMOVE_IF_UNCHANGED_SCRIPT =
+  "p=$1; h=$2; " +
+  "[ ! -L \"$p\" ] && [ -f \"$p\" ] && [ \"$(md5sum < \"$p\" | cut -d' ' -f1)\" = \"$h\" ] || exit 3; " +
+  "rm -- \"$p\" 2>/dev/null && [ ! -e \"$p\" ] || exit 1"
+
+// Fresh uncached read of a regular non-symlink file (capped at 1 MiB so a
+// huge shared config file can never exhaust shell memory).
+// Exit codes: 0 ok (content on stdout), 3 missing, 4 unreadable/symlink/too large/error.
+var MAX_READ_FILE_BYTES = 1048576
+var READ_FILE_SCRIPT =
+  "p=$1; " +
+  "[ -n \"$p\" ] || exit 4; " +
+  "if [ ! -e \"$p\" ] && [ ! -L \"$p\" ]; then exit 3; fi; " +
+  "[ ! -L \"$p\" ] && [ -f \"$p\" ] && [ -r \"$p\" ] || exit 4; " +
+  "size=$(stat -c %s -- \"$p\" 2>/dev/null || echo " + (MAX_READ_FILE_BYTES + 1) + "); " +
+  "[ \"$size\" -le " + MAX_READ_FILE_BYTES + " ] || exit 4; " +
+  "tmp=$(mktemp \"${TMPDIR:-/tmp}/.barcraft-read.XXXXXX\") || exit 4; " +
+  "trap 'rm -f -- \"$tmp\"' EXIT; " +
+  "head -c " + (MAX_READ_FILE_BYTES + 1) + " -- \"$p\" > \"$tmp\" || exit 4; " +
+  "n=$(wc -c < \"$tmp\" 2>/dev/null || echo " + (MAX_READ_FILE_BYTES + 1) + "); " +
+  "[ \"$n\" -le " + MAX_READ_FILE_BYTES + " ] || exit 4; " +
+  "cat -- \"$tmp\""
+
+var MAX_SCANNED_SKINS = 200
+var MAX_SKIN_FILE_BYTES = 32768
+
+// Scans up to `limit` regular non-symlink `.toml` files (<= 32 KiB) with safe
+// basenames from userdir then legacydir, checking any pinned slugs first so
+// active, per-monitor, draft, and recently saved skins are never pushed past
+// the limit by a large skin pack or invalid filenames.
+var SCAN_SKINS_SCRIPT =
+  "LC_ALL=C; export LC_ALL; " +
+  "limit=$1; userdir=${2%/}; legacydir=${3%/}; shift 3; " +
+  "hard=$((limit + 1000)); " +
+  "nl=$(printf '\\n_'); nl=${nl%_}; " +
+  "tmp=$(mktemp) || exit 1; trap 'rm -f -- \"$tmp\"' EXIT; " +
+  "{ trap 'rm -f -- \"$tmp\"' EXIT; " +
+  "  n=0; skipped=0; looked=0; pinning=1; seen=\"$nl\"; " +
+  "  emit() { " +
+  "    f=$1; " +
+  "    base=${f##*/}; " +
+  "    case \"$base\" in [A-Za-z0-9]*.[Tt][Oo][Mm][Ll]) ;; *) return 0 ;; esac; " +
+  "    stem=${base%.*}; " +
+  "    [ \"${#stem}\" -le 64 ] || return 0; " +
+  "    case \"$stem\" in *[!A-Za-z0-9_-]*) return 0 ;; esac; " +
+  "    [ ! -L \"$f\" ] && [ -f \"$f\" ] && [ -r \"$f\" ] || return 0; " +
+  "    case \"$seen\" in *\"$nl$f$nl\"*) return 0 ;; esac; " +
+  "    [ \"$pinning\" = 1 ] && seen=\"$seen$f$nl\"; " +
+  "    looked=$((looked + 1)); " +
+  "    size=$(stat -c %s -- \"$f\" 2>/dev/null || echo 999999); " +
+  "    [ \"$size\" -le " + MAX_SKIN_FILE_BYTES + " ] || return 0; " +
+  "    if [ \"$n\" -ge \"$limit\" ]; then " +
+  "      skipped=$((skipped + 1)); " +
+  "      return 0; " +
+  "    fi; " +
+  "    head -c " + (MAX_SKIN_FILE_BYTES + 1) + " -- \"$f\" > \"$tmp\" 2>/dev/null || return 0; " +
+  "    h=$(md5sum < \"$tmp\"); h=${h%% *}; " +
+  "    row=$(jq -Rsc --arg path \"$f\" --arg hash \"$h\" 'if utf8bytelength <= " + MAX_SKIN_FILE_BYTES + " then {path: $path, hash: $hash, text: .} else empty end' < \"$tmp\"); " +
+  "    [ -n \"$row\" ] || return 0; " +
+  "    printf '%s\\n' \"$row\"; " +
+  "    n=$((n + 1)); " +
+  "  }; " +
+  "  for slug in \"$@\"; do " +
+  "    [ -n \"$slug\" ] || continue; " +
+  "    [ -n \"$userdir\" ] && emit \"$userdir/$slug.toml\"; " +
+  "    [ -n \"$legacydir\" ] && emit \"$legacydir/$slug.toml\"; " +
+  "  done; " +
+  "  pinning=0; " +
+  "  for d in \"$userdir\" \"$legacydir\"; do " +
+  "    [ -n \"$d\" ] && [ -d \"$d\" ] || continue; " +
+  "    for f in \"$d\"/*.toml; do " +
+  "      if [ \"$looked\" -ge \"$hard\" ]; then " +
+  "        [ -e \"$f\" ] || [ -L \"$f\" ] || continue; " +
+  "        skipped=1000; break 2; " +
+  "      fi; " +
+  "      emit \"$f\"; " +
+  "    done; " +
+  "  done; " +
+  "  printf '{\"__meta\":true,\"truncated\":%d}\\n' \"$skipped\"; " +
+  "} | jq -s '{rows: map(select(.__meta | not)), truncated: ((map(select(.__meta)) | last | .truncated) // 0)}'"
+
+// ---------------------------------------------------------------------------
+// Post-update hook ownership & digest verification
+
+var HOOK_OWNED_MARKER = "# Added by Barcraft (thepixelgardener.barcraft)."
+var HOOK_DIGEST_PREFIX = "# barcraft-digest: "
+var HOOK_HEAD = "#!/bin/bash\n" + HOOK_OWNED_MARKER + "\n" + HOOK_DIGEST_PREFIX
+
+var LEGACY_HOOK_MESSAGES = [
+  "Omarchy updated its bar. Run scripts/sync-upstream.sh in the Barcraft folder to carry the update over.",
+  "Omarchy hat seine Leiste aktualisiert. Führe scripts/sync-upstream.sh im Barcraft-Ordner aus, um das Update zu übernehmen."
+]
+var LEGACY_HOOK_HEADERS = [
+  ["#!/bin/bash",
+   "# Added by Barcraft (thepixelgardener.barcraft). Turn \"Check after Omarchy",
+   "# updates\" off in Barcraft Studio to remove this file."],
+  ["#!/bin/bash",
+   HOOK_OWNED_MARKER,
+   "# Turn \"Check after Omarchy updates\" off in Barcraft Studio to remove this file."]
+]
+
+function shellQuoteSingle(text) {
+  return "'" + String(text).replace(/\0/g, "").replace(/'/g, "'\\''") + "'"
+}
+
+function updateHookCommands(pluginDir, message) {
+  return [
+    "plugin=" + shellQuoteSingle(pluginDir),
+    "[[ -f $plugin/scripts/sync-upstream.sh ]] || exit 0",
+    "if ! bash \"$plugin/scripts/sync-upstream.sh\" --check >/dev/null 2>&1; then",
+    "  omarchy-notification-send -g " + shellQuoteSingle("󰍜") + " Barcraft " + shellQuoteSingle(message),
+    "fi",
+    ""
+  ]
+}
+
+function updateHookScript(pluginDir, message, md5) {
+  var body = ["# Turn \"Check after Omarchy updates\" off in Barcraft Studio to remove this file."]
+    .concat(updateHookCommands(pluginDir, message)).join("\n")
+  return stampUpdateHook(body, md5)
+}
+
+function legacyUpdateHookScripts(pluginDir) {
+  var out = []
+  for (var m = 0; m < LEGACY_HOOK_MESSAGES.length; m++) {
+    var commands = updateHookCommands(pluginDir, LEGACY_HOOK_MESSAGES[m])
+    for (var h = 0; h < LEGACY_HOOK_HEADERS.length; h++) out.push(LEGACY_HOOK_HEADERS[h].concat(commands).join("\n"))
+  }
+  return out
+}
+
+function stampUpdateHook(body, md5) {
+  var rest = String(body === undefined || body === null ? "" : body)
+  return HOOK_HEAD + md5(rest) + "\n" + rest
+}
+
+function isPristineUpdateHook(text, md5, legacy) {
+  var s = String(text === undefined || text === null ? "" : text)
+  if (s.indexOf(HOOK_HEAD) === 0) {
+    var rest = s.slice(HOOK_HEAD.length)
+    var digest = rest.slice(0, 32)
+    return /^[0-9a-f]{32}$/.test(digest) && rest.charAt(32) === "\n" && md5(rest.slice(33)) === digest
+  }
+  return Array.isArray(legacy) && s !== "" && legacy.indexOf(s) !== -1
+}
+
+// ---------------------------------------------------------------------------
+// [bar] icon tokens in ~/.config/omarchy/shell.toml
+
+var ICON_TOKENS = [
+  { key: "icon-slot", base: 27 },
+  { key: "icon-canvas", base: 16 },
+  { key: "icon-font", base: 13 },
+  { key: "icon-size", base: 12 }
+]
+var OWNED_MARKER = "# barcraft"
+
+function iconTokenValues(scale) {
+  var out = {}
+  for (var i = 0; i < ICON_TOKENS.length; i++) {
+    out[ICON_TOKENS[i].key] = Math.max(1, Math.round(ICON_TOKENS[i].base * scale))
+  }
+  return out
+}
+
+function applyBarIconOverrides(text, scale) {
+  var src = String(text || "")
+  var lines = src.length ? src.split("\n") : []
+  var tokenKeys = ICON_TOKENS.map(function(t) { return t.key })
+  var want = scale !== null && scale !== undefined && Math.abs(Number(scale) - 1) > 0.001
+  var values = want ? iconTokenValues(Number(scale)) : {}
+
+  function ownedBarSectionHasUserLines(startIdx) {
+    for (var j = startIdx + 1; j < lines.length; j++) {
+      var t = lines[j].trim()
+      if (!t) continue
+      if (/^\[([A-Za-z0-9_.-]+)\]\s*(#.*)?$/.test(t)) break
+      var m = t.match(/^([A-Za-z0-9_-]+)\s*=/)
+      if (m && tokenKeys.indexOf(m[1]) !== -1 && t.indexOf(OWNED_MARKER) !== -1) continue
+      return true
+    }
+    return false
+  }
+
+  var out = []
+  var section = ""
+  var barHeaderIndex = -1
+  var userKeys = {}
+  var droppedOwnedBar = false
+  for (var i = 0; i < lines.length; i++) {
+    var line = lines[i]
+    var trimmed = line.trim()
+    var sec = trimmed.match(/^\[([A-Za-z0-9_.-]+)\]\s*(#.*)?$/)
+    if (sec) {
+      section = sec[1]
+      droppedOwnedBar = false
+      if (section === "bar" && trimmed.indexOf(OWNED_MARKER) !== -1) {
+        if (ownedBarSectionHasUserLines(i)) {
+          out.push("[bar]")
+          if (barHeaderIndex < 0) barHeaderIndex = out.length - 1
+        } else {
+          droppedOwnedBar = true
+        }
+        continue
+      }
+      out.push(line)
+      if (section === "bar" && barHeaderIndex < 0) barHeaderIndex = out.length - 1
+      continue
+    }
+    if (section === "bar") {
+      if (droppedOwnedBar && trimmed === "") continue
+      var kv = trimmed.match(/^([A-Za-z0-9_-]+)\s*=/)
+      if (kv && tokenKeys.indexOf(kv[1]) !== -1) {
+        if (trimmed.indexOf(OWNED_MARKER) !== -1) continue
+        userKeys[kv[1]] = true
+      }
+    }
+    out.push(line)
+  }
+
+  if (want) {
+    var add = []
+    for (var t = 0; t < tokenKeys.length; t++) {
+      var key = tokenKeys[t]
+      if (userKeys[key]) continue
+      add.push(key + " = " + values[key] + " " + OWNED_MARKER)
+    }
+    if (add.length > 0) {
+      if (barHeaderIndex >= 0) {
+        out.splice.apply(out, [barHeaderIndex + 1, 0].concat(add))
+      } else {
+        while (out.length > 0 && out[out.length - 1].trim() === "") out.pop()
+        if (out.length > 0) out.push("")
+        out.push("[bar] " + OWNED_MARKER)
+        out = out.concat(add)
+      }
+    }
+  } else if (barHeaderIndex < 0) {
+    while (out.length > 0 && out[out.length - 1].trim() === "") out.pop()
+  }
+
+  var result = out.join("\n")
+  if (result.length > 0 && result.charAt(result.length - 1) !== "\n") result += "\n"
+  if (out.length === 0) result = ""
+  return result
+}
+
+// ---------------------------------------------------------------------------
+// Fenced Barcraft entries in ~/.config/omarchy/extensions/omarchy-menu.jsonc
+
+var MENU_BEGIN = "// barcraft:begin"
+var MENU_END = "// barcraft:end"
+
+function jsoncSignificant(text) {
+  var out = []
+  var i = 0
+  var n = text.length
+  while (i < n) {
+    var c = text.charAt(i)
+    if (c === "\"") {
+      out.push(i)
+      i++
+      while (i < n && text.charAt(i) !== "\"") {
+        if (text.charAt(i) === "\\") i++
+        i++
+      }
+      if (i < n) out.push(i)
+      i++
+      continue
+    }
+    if (c === "/" && text.charAt(i + 1) === "/") {
+      while (i < n && text.charAt(i) !== "\n") i++
+      continue
+    }
+    if (c === "/" && text.charAt(i + 1) === "*") {
+      var endComment = text.indexOf("*/", i + 2)
+      i = endComment < 0 ? n : endComment + 2
+      continue
+    }
+    if (!/\s/.test(c)) out.push(i)
+    i++
+  }
+  return out
+}
+
+function applyMenuBlock(text, entries) {
+  var src = String(text || "")
+  var lines = src.length ? src.split("\n") : []
+  var kept = []
+  var inside = false
+  for (var i = 0; i < lines.length; i++) {
+    var t = lines[i].trim()
+    if (t.indexOf(MENU_BEGIN) === 0) {
+      if (inside) return src
+      inside = true
+      continue
+    }
+    if (t.indexOf(MENU_END) === 0) {
+      if (!inside) return src
+      inside = false
+      continue
+    }
+    if (!inside) kept.push(lines[i])
+  }
+  if (inside) return src
+  var body = kept.join("\n")
+  if (!entries || entries.length === 0) return body
+  if (!body.trim()) body = "{\n}\n"
+
+  var sig = jsoncSignificant(body)
+  if (sig.length === 0) return src
+  var close = sig[sig.length - 1]
+  if (body.charAt(close) !== "}" || body.charAt(sig[0]) !== "{") return src
+  var prev = sig.length > 1 ? sig[sig.length - 2] : -1
+  var head = body.slice(0, close)
+  if (prev >= 0 && body.charAt(prev) !== "{" && body.charAt(prev) !== ",") {
+    head = body.slice(0, prev + 1) + "," + body.slice(prev + 1, close)
+  }
+  head = head.replace(/[ \t]*$/, "")
+  if (head.charAt(head.length - 1) !== "\n") head += "\n"
+  var block = ["  " + MENU_BEGIN + " (added by Barcraft; turn \"Show in Omarchy menu\" off in Barcraft Studio to remove)"]
+  for (var e = 0; e < entries.length; e++) {
+    block.push("  " + JSON.stringify(String(entries[e][0])) + ": " + JSON.stringify(entries[e][1]) + ",")
+  }
+  block.push("  " + MENU_END)
+  return head + block.join("\n") + "\n" + body.slice(close)
+}
+
+// ---------------------------------------------------------------------------
+// Strict semver parser and remote manifest version validator for explicit
+// user-initiated Barcraft update checks.
+
+function parseSemver(raw) {
+  var m = String(raw || "").trim().match(/^v?(\d{1,5})\.(\d{1,5})\.(\d{1,5})$/)
+  if (!m) return null
+  return [parseInt(m[1], 10), parseInt(m[2], 10), parseInt(m[3], 10)]
+}
+
+function compareSemver(a, b) {
+  var pa = parseSemver(a)
+  var pb = parseSemver(b)
+  if (!pa || !pb) return null
+  for (var i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) return pa[i] > pb[i] ? 1 : -1
+  }
+  return 0
+}
+
+function parseRemoteManifestVersion(text, expectedId) {
+  var raw = String(text || "")
+  if (!raw || raw.length > 16384) return ""
+  var obj = null
+  try { obj = JSON.parse(raw) } catch (e) { return "" }
+  if (!obj || typeof obj !== "object" || Array.isArray(obj)) return ""
+  var wantId = expectedId || "thepixelgardener.barcraft"
+  if (String(obj.id || "") !== wantId) return ""
+  var parsed = parseSemver(obj.version)
+  if (!parsed) return ""
+  return parsed[0] + "." + parsed[1] + "." + parsed[2]
+}
+
+if (typeof module !== "undefined") {
+  module.exports = {
+    WRITE_FILE_SCRIPT: WRITE_FILE_SCRIPT,
+    REMOVE_SKIN_FILES_SCRIPT: REMOVE_SKIN_FILES_SCRIPT,
+    REMOVE_IF_UNCHANGED_SCRIPT: REMOVE_IF_UNCHANGED_SCRIPT,
+    READ_FILE_SCRIPT: READ_FILE_SCRIPT,
+    MAX_READ_FILE_BYTES: MAX_READ_FILE_BYTES,
+    MAX_SCANNED_SKINS: MAX_SCANNED_SKINS,
+    MAX_SKIN_FILE_BYTES: MAX_SKIN_FILE_BYTES,
+    SCAN_SKINS_SCRIPT: SCAN_SKINS_SCRIPT,
+    HOOK_OWNED_MARKER: HOOK_OWNED_MARKER,
+    shellQuoteSingle: shellQuoteSingle,
+    stampUpdateHook: stampUpdateHook,
+    isPristineUpdateHook: isPristineUpdateHook,
+    updateHookScript: updateHookScript,
+    legacyUpdateHookScripts: legacyUpdateHookScripts,
+    applyBarIconOverrides: applyBarIconOverrides,
+    applyMenuBlock: applyMenuBlock,
+    parseSemver: parseSemver,
+    compareSemver: compareSemver,
+    parseRemoteManifestVersion: parseRemoteManifestVersion
+  }
+}
