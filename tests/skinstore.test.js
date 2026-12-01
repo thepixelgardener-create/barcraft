@@ -11,7 +11,11 @@ const os = require("os")
 const path = require("path")
 const vm = require("vm")
 const { spawnSync } = require("child_process")
-const P = require(path.join(__dirname, "..", "SkinParser.js"))
+const P = Object.assign(
+  {},
+  require(path.join(__dirname, "..", "OmarchyFiles.js")),
+  require(path.join(__dirname, "..", "SkinParser.js"))
+)
 
 let passed = 0
 function test(name, fn) {
@@ -105,6 +109,7 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     stateLoaded: true,
     _renamedSkinIds: {},
     studioButtonPlaced: true,
+    preBlurBackground: "",
     hasCustomDraft: false,
     draftBaseHash: "",
     customSkin: P.defaultSkin(),

@@ -5,6 +5,33 @@ All notable changes to Barcraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-12-01
+
+### Added
+
+- **Omarchy 4.6 bar sync (`r8442` → `r8743`)**: adopted Omarchy 4.6's seamless shell-restart cover hook (`drawn()`), Clear Bar speckle mist (`BarMistPanel` / `EdgeMist` + `omarchy-bar-text-color --spans` + `bootIntro` holding), Quake console (`special:qconsole`) `consoleBlend`, `PluginBarApi.barHidden` / `sessionLocked`, `WidgetHost.underFullscreen` injection (pausing marquee/background widgets under fullscreen and lock), and `HoverHandler` pointer hit-testing.
+- **`qmllint` CI gate (`.qmllint.ini` + `scripts/qmllint.sh`)**: matches Omarchy 4.6's `shell/.qmllint.ini` baseline (`MaxWarnings=0`) across all 29 QML files in both full-shell and standalone CI modes.
+- **Refreshed `1600×900` marketplace preview (`preview.webp`) & Compatibility section**: demonstrates theme-bundled `shell.bar-skin.toml` applying cleanly across two different widget layouts with a native popup, and documents the tested Omarchy 4.6 / Quickshell / Qt / Hyprland compatibility envelope.
+
+### Changed
+
+- **Marketplace `Bar` category discovery (`manifest.json`)**: renamed display name to **`Barcraft Bar`** (keeping plugin ID `thepixelgardener.barcraft` and bar widget display name `Barcraft`) and tightened description so the marketplace's **Bar** category includes Barcraft automatically.
+- **Refreshed vendored `omarchy-ui` kit (`2f35eae` → `9d853ab`)**: brings in partial `colors.toml` palette resets on theme switch (`Color.qml`), split-track `PanelSlider`, optical glyph/button alignment across kit controls, and ports the clamped two-tone SV-square knob ring into `ColorPickerField.qml`.
+- **Modular architecture & lazy Studio loading**:
+  - Extracted `BarcraftLayout.js` out of `BarModel.js` so `BarModel.js` is now zero-diff from upstream Omarchy.
+  - Extracted `OmarchyFiles.js` (~490 lines out of `SkinParser.js`) and `BarcraftIntegrations.qml` (~250 lines out of `SkinEngine.qml`).
+  - Split `StudioContent.qml` (~750 lines removed) into lazy-loaded `StudioColorsTab.qml`, `StudioGeometryTab.qml`, `StudioSurfaceTab.qml`, and `StudioBehaviorTab.qml` with shared row primitives, so opening Studio on **Skins** skips instantiating hidden sliders/pickers.
+  - Gated `KitTheme` behind a `Loader` in `BarWidget.qml` (active only while Studio is open, with `blockLoading: true`) to eliminate idle per-monitor `FileView` watchers.
+
+### Fixed
+
+- **Clear Bar preservation across Glass blur & Omarchy standard**: Barcraft now records `preBlurBackground` (`"none"` or `"opaque"`) before enabling `glassy`, restoring Omarchy 4.6's default Clear Bar when leaving `Frosted`/`Islands` or toggling **Omarchy standard** on, while leaving manual Glassy settings in **Omarchy standard** untouched.
+- **Clear-bar mist, wallpaper sampling, and Quake console scoped to Omarchy standard**: `BarMistPanel`, `omarchy-bar-text-color --spans`, and the full-strip `consoleBlend` backdrop activate only in **Omarchy standard** mode so active Barcraft skins on default Clear Bar installs keep their own surfaces and spawn zero background contrast probes.
+- **Skins rendering on Omarchy's clear bar (`bar.background = "none"`)**: restricted clear-bar transparency and transparent-foreground overrides to **Omarchy standard** mode (`barWindow.screenTransparent`) so non-art skins keep their fill, border, shadow, bezel, widget pills/chips, and ink contrast.
+- **Per-monitor Glass blur & multi-monitor Studio targeting**: `committedBlur` inspects every connected display, toggling **Glass blur** updates the active overridden monitor or clears all displays requesting it, opening Studio on an overridden monitor targets that monitor by default, and selecting **Main skin** while all displays are overridden shows an inline notice with **Use main on all**.
+- **Orphaned `inotifywait` watcher prevention**: wrapped `SkinStore.qml`'s `inotifywait` watcher with `setpriv --pdeathsig TERM` (when available, matching Omarchy `#19999`) so a shell crash never leaves background watchers running.
+- **Auto-hide hairline anchor conflict**: replaced conflicting horizontal/vertical center + edge anchors in `BarAutoHide.qml` with explicit `x`/`y` expressions.
+
 ## [0.8.0] - 2026-11-28
 
 ### Added

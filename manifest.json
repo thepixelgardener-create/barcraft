@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "id": "thepixelgardener.barcraft",
-  "name": "Barcraft",
-  "version": "0.8.0",
+  "name": "Barcraft Bar",
+  "version": "0.9.0",
   "author": "frueh",
   "license": "MIT",
   "homepage": "https://github.com/thepixelgardener-create/barcraft",
   "repository": "https://github.com/thepixelgardener-create/barcraft",
-  "description": "Skinnable Omarchy bar built on Omarchy's foundation: presets that follow the theme and Hyprland, a keyboard-driven Studio, per-monitor skins, an Omarchy standard switch, settings in shell.json.",
+  "description": "Ship a matching bar with your Omarchy theme — recipients keep their own widgets, popups, and layout. Full-bar replacement built on Omarchy's own bar with a keyboard-driven Studio, per-monitor skins, copy/paste TOML sharing, and an Omarchy standard switch.",
   "keywords": [
     "bar",
     "skins",

@@ -85,6 +85,7 @@ jobs:
             qt6-declarative-dev-tools \
             qml6-module-qtquick \
             qml6-module-qtquick-controls \
+            qml6-module-qtquick-effects \
             qml6-module-qtquick-layouts \
             qml6-module-qtquick-shapes \
             qml6-module-qtquick-templates \
@@ -93,6 +94,9 @@ jobs:
             libgl1 \
             libegl1 \
             libxkbcommon0
+
+      - name: Lint QML files (qmllint)
+        run: bash scripts/qmllint.sh
 
       - name: Run Qt Quick tests (offscreen)
         env:

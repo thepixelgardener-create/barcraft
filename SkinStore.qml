@@ -1,6 +1,6 @@
 import QtQuick
-import Quickshell
 import Quickshell.Io
+import "OmarchyFiles.js" as OmarchyFiles
 import "SkinParser.js" as SkinParser
 
 // Saved-skin storage, verified atomic file I/O, and live directory watching.
@@ -170,7 +170,7 @@ Item {
     var opts = options || {}
     var text = String(content === undefined || content === null ? "" : content)
     var want = Qt.md5(text)
-    runJob(["sh", "-c", SkinParser.WRITE_FILE_SCRIPT, "sh", String(filePath || ""), want,
+    runJob(["sh", "-c", OmarchyFiles.WRITE_FILE_SCRIPT, "sh", String(filePath || ""), want,
             opts.noClobber ? "1" : "0", opts.chmodExec ? "1" : "0",
             String(opts.removeAfter || ""), String(opts.expect || ""),
             String(opts.expectOld || "")],
@@ -200,7 +200,7 @@ Item {
       if (done) done(false, 1)
       return
     }
-    var argv = ["sh", "-c", SkinParser.REMOVE_SKIN_FILES_SCRIPT, "sh"].concat(safe)
+    var argv = ["sh", "-c", OmarchyFiles.REMOVE_SKIN_FILES_SCRIPT, "sh"].concat(safe)
     runJob(argv, null, function(code) {
       if (code === 0) {
         for (var j = 0; j < safe.length; j++) store.clearHash(safe[j])
@@ -213,7 +213,7 @@ Item {
 
   // Removes a regular file only while it still has the MD5 Barcraft checked.
   function removeFileIfUnchanged(filePath, expect, done) {
-    runJob(["sh", "-c", SkinParser.REMOVE_IF_UNCHANGED_SCRIPT, "sh", String(filePath || ""), String(expect || "")], null, function(code) {
+    runJob(["sh", "-c", OmarchyFiles.REMOVE_IF_UNCHANGED_SCRIPT, "sh", String(filePath || ""), String(expect || "")], null, function(code) {
       if (done) done(code === 0, code)
     })
   }
@@ -244,7 +244,7 @@ Item {
         readWatchdog.stop()
         // READ_FILE_SCRIPT already rejects files exceeding MAX_READ_FILE_BYTES
         // in bytes before writing stdout; keep a QML-side guard as well.
-        var overflow = exitCode === 0 && captured.length > SkinParser.MAX_READ_FILE_BYTES
+        var overflow = exitCode === 0 && captured.length > OmarchyFiles.MAX_READ_FILE_BYTES
         var st = (exitCode === 0 && !overflow) ? "ok" : (exitCode === 3 ? "missing" : "error")
         if (callback) callback(st, st === "ok" ? captured : "")
         destroy()
@@ -285,7 +285,7 @@ Item {
 
   function readTextFile(filePath, done) {
     var job = freshReadProc.createObject(store, {
-      command: ["sh", "-c", SkinParser.READ_FILE_SCRIPT, "sh", String(filePath || "")],
+      command: ["sh", "-c", OmarchyFiles.READ_FILE_SCRIPT, "sh", String(filePath || "")],
       callback: done
     })
     if (!job) {
@@ -408,6 +408,7 @@ Item {
       "command -v inotifywait >/dev/null 2>&1 || exit 127; " +
       "dirs=(); for d in \"$1\" \"$2\" \"$3\" \"$4\"; do [ -n \"$d\" ] && [ -d \"$d\" ] && dirs+=(\"$d\"); done; " +
       "[ \"${#dirs[@]}\" -gt 0 ] || exit 1; " +
+      "if command -v setpriv >/dev/null 2>&1; then exec setpriv --pdeathsig TERM -- inotifywait -m -q -e close_write,create,delete,delete_self,move,move_self --format '%w|%e|%f' -- \"${dirs[@]}\"; fi; " +
       "exec inotifywait -m -q -e close_write,create,delete,delete_self,move,move_self --format '%w|%e|%f' -- \"${dirs[@]}\"",
       "barcraft-skins-watch", store.userSkinsDir, store.legacySkinsDir, store.configDir + "/bar", store.configDir]
     onRunningChanged: {
@@ -447,8 +448,8 @@ Item {
   // scanned first so a large skin pack cannot push them past the 200-file cap.
   Process {
     id: scanProc
-    command: ["sh", "-c", SkinParser.SCAN_SKINS_SCRIPT, "sh",
-      String(SkinParser.MAX_SCANNED_SKINS), store.userSkinsDir, store.legacySkinsDir]
+    command: ["sh", "-c", OmarchyFiles.SCAN_SKINS_SCRIPT, "sh",
+      String(OmarchyFiles.MAX_SCANNED_SKINS), store.userSkinsDir, store.legacySkinsDir]
       .concat(Array.isArray(store.pinnedSlugs) ? store.pinnedSlugs : [])
     stdout: StdioCollector {
       waitForEnd: true

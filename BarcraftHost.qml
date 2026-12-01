@@ -1,8 +1,7 @@
 import QtQuick
-import Quickshell
 import Quickshell.Io
 import qs.Commons
-import "BarModel.js" as BarModel
+import "BarcraftLayout.js" as BarcraftLayout
 
 // Barcraft's bar-level host: owns the SkinEngine, first-run Studio button
 // placement (working around PluginRegistry.setEnabled's early return for
@@ -86,11 +85,11 @@ Item {
     var options = { force: !!force }
     var fallback = function() { return host.stockFallbackLayout() }
     var probe = { bar: JSON.parse(JSON.stringify(Util.isPlainObject(host.barConfig) ? host.barConfig : {})) }
-    var reachableBefore = BarModel.studioButtonPlacement(probe.bar.layout, id).reachable
-    if (!BarModel.placeStudioButton(probe, id, fallback, options)) return "present"
+    var reachableBefore = BarcraftLayout.studioButtonPlacement(probe.bar.layout, id).reachable
+    if (!BarcraftLayout.placeStudioButton(probe, id, fallback, options)) return "present"
     var changed = false
     var ok = host.shell.mutateShellConfig(function(config) {
-      if (BarModel.placeStudioButton(config, id, fallback, options)) changed = true
+      if (BarcraftLayout.placeStudioButton(config, id, fallback, options)) changed = true
     })
     if (ok === false) return "error"
     if (!changed) return "present"

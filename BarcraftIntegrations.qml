@@ -1,0 +1,279 @@
+import QtQuick
+import Quickshell.Io
+import "OmarchyFiles.js" as OmarchyFiles
+
+// Peripheral Omarchy integrations owned by SkinEngine:
+// - Fenced Barcraft menu block in ~/.config/omarchy/extensions/omarchy-menu.jsonc
+// - Opt-in post-update drift hook in ~/.config/omarchy/hooks/post-update.d/barcraft-sync
+// - [bar] icon token overrides in ~/.config/omarchy/shell.toml
+// - Explicit on-demand GitHub manifest update check + external links
+Item {
+  id: integrations
+
+  visible: false
+  width: 0
+  height: 0
+
+  required property var engine
+  required property var store
+  required property var strings
+
+  property bool isPrimary: true
+  property bool settled: false
+  property string pluginDir: ""
+  property string pluginVersion: ""
+  property string userShellTomlPath: ""
+  property string menuExtensionPath: ""
+  property string updateHookPath: ""
+  property string repositoryUrl: ""
+  property string issuesUrl: ""
+  property string shareSkinsUrl: ""
+  property string remoteManifestUrl: ""
+  property real committedIconScale: 1.0
+
+  // "idle" | "checking" | "uptodate" | "available" | "ahead" | "error"
+  property string updateState: "idle"
+  property string remoteVersion: ""
+
+  signal notice(string key, string arg, bool isError)
+
+  function menuEntries() {
+    var parent = "appearance.top-bar.barcraft"
+    var pill = "󰍜"
+    var check = function(id) { return "[[ $(omarchy-shell -q barcraft current) == " + OmarchyFiles.shellQuoteSingle(id) + " ]]" }
+    var rows = [
+      [parent, { icon: pill, label: "Barcraft", when: "omarchy-shell barcraft ping >/dev/null 2>&1" }],
+      [parent + ".studio", { icon: "󰏘", label: strings.t("menu.studio"), action: "omarchy-shell shell toggle thepixelgardener.barcraft" }],
+      [parent + ".standard", { icon: "󰍜", label: strings.t("label.standard"), checked: check("standard"), action: "omarchy-shell barcraft setSkin standard" }]
+    ]
+    if (engine.themeSkin) rows.push([parent + ".theme", { icon: "󰏘", label: strings.t("card.theme"), checked: check("theme"), action: "omarchy-shell barcraft setSkin theme" }])
+    var builtins = engine.builtinSkins || []
+    for (var i = 0; i < builtins.length; i++) {
+      var b = builtins[i]
+      if (!/^[a-z0-9_-]+$/.test(String(b.id || ""))) continue
+      rows.push([parent + "." + b.id, { icon: b.category === "wild" ? "󰏘" : "󰍜", label: b.name, checked: check(b.id), action: "omarchy-shell barcraft setSkin " + OmarchyFiles.shellQuoteSingle(b.id) }])
+    }
+    return rows
+  }
+
+  function updateHookScript() {
+    return OmarchyFiles.updateHookScript(pluginDir, strings.t("hook.changed"), Qt.md5)
+  }
+
+  function legacyUpdateHookScripts() {
+    return OmarchyFiles.legacyUpdateHookScripts(pluginDir)
+  }
+
+  property bool _menuSyncBusy: false
+  property bool _menuSyncAgain: false
+  property bool _hookSyncBusy: false
+  property bool _hookSyncAgain: false
+  property bool _iconSyncBusy: false
+  property bool _iconSyncAgain: false
+
+  function syncAll() {
+    if (!isPrimary || !settled) return
+    syncMenu()
+    syncUpdateHook()
+  }
+
+  function syncMenu() {
+    if (!isPrimary || !settled) return
+    if (_menuSyncBusy) {
+      _menuSyncAgain = true
+      return
+    }
+    _menuSyncBusy = true
+    _menuSyncAgain = false
+    var want = !!(engine && engine.prefs && engine.prefs.omarchyMenu)
+
+    store.editSharedFile(menuExtensionPath, function(current) {
+      if (!want && current.indexOf("barcraft:begin") < 0) return null
+      return OmarchyFiles.applyMenuBlock(current, want ? integrations.menuEntries() : null)
+    }, function() {
+      integrations._menuSyncBusy = false
+      if (integrations._menuSyncAgain) Qt.callLater(integrations.syncMenu)
+    })
+  }
+
+  function syncUpdateHook() {
+    if (!isPrimary || !settled) return
+    if (_hookSyncBusy) {
+      _hookSyncAgain = true
+      return
+    }
+    _hookSyncBusy = true
+    _hookSyncAgain = false
+    var want = !!(engine && engine.prefs && engine.prefs.updateCheck)
+
+    function finish() {
+      integrations._hookSyncBusy = false
+      if (integrations._hookSyncAgain) Qt.callLater(integrations.syncUpdateHook)
+    }
+
+    store.readTextFile(updateHookPath, function(status, text) {
+      if (status === "missing") {
+        if (!want) {
+          finish()
+          return
+        }
+        store.writeFile(integrations.updateHookPath, integrations.updateHookScript(), function() { finish() },
+          { expect: "missing", chmodExec: true })
+        return
+      }
+
+      var pristine = status === "ok"
+        && OmarchyFiles.isPristineUpdateHook(text, Qt.md5, integrations.legacyUpdateHookScripts())
+      if (pristine && !want) {
+        store.removeFileIfUnchanged(integrations.updateHookPath, Qt.md5(text), function() { finish() })
+        return
+      }
+      if (pristine) {
+        var desired = integrations.updateHookScript()
+        if (text === desired) {
+          finish()
+          return
+        }
+        store.writeFile(integrations.updateHookPath, desired, function() { finish() },
+          { expect: Qt.md5(text), chmodExec: true })
+        return
+      }
+      if (!want) {
+        finish()
+        return
+      }
+
+      console.warn("Barcraft: keeping existing " + updateHookPath + " (not Barcraft's, or edited since)")
+      if (engine && engine.prefs && engine.prefs.updateCheck) engine.disableUpdateCheckPref()
+      integrations.notice("status.hookConflict", "post-update.d/barcraft-sync", true)
+      finish()
+    })
+  }
+
+  onCommittedIconScaleChanged: if (isPrimary && settled) iconScaleDebounce.restart()
+
+  Timer {
+    id: iconScaleDebounce
+    interval: 450
+    repeat: false
+    onTriggered: integrations.applyIconScale()
+  }
+
+  function applyIconScale() {
+    if (!isPrimary || !settled) return
+    if (_iconSyncBusy) {
+      _iconSyncAgain = true
+      return
+    }
+    _iconSyncBusy = true
+    _iconSyncAgain = false
+    var targetScale = committedIconScale
+    var reset = Math.abs(targetScale - 1) < 0.001
+
+    store.editSharedFile(userShellTomlPath, function(current) {
+      if (reset && current.indexOf("# barcraft") < 0) return null
+      return OmarchyFiles.applyBarIconOverrides(current, targetScale)
+    }, function() {
+      integrations._iconSyncBusy = false
+      if (integrations._iconSyncAgain) Qt.callLater(integrations.applyIconScale)
+    })
+  }
+
+  // ---- Explicit on-demand plugin update check ------------------------------
+
+  property string _updatePayload: ""
+  property bool _updateStreamDone: false
+  property bool _updateProcDone: false
+  property int _updateExitCode: -1
+  property bool _updateTimedOut: false
+
+  function checkForUpdates() {
+    if (updateCheckProc.running) return
+    updateState = "checking"
+    remoteVersion = ""
+    _updateTimedOut = false
+    _updatePayload = ""
+    _updateStreamDone = false
+    _updateProcDone = false
+    _updateExitCode = -1
+    updateCheckProc.running = true
+    updateCheckWatchdog.restart()
+  }
+
+  function _finishUpdateCheck() {
+    if (_updateTimedOut || !_updateStreamDone || !_updateProcDone) return
+    updateCheckWatchdog.stop()
+    if (_updateExitCode !== 0) {
+      updateState = "error"
+      notice("status.updateCheckFailed", "", true)
+      return
+    }
+    var remote = OmarchyFiles.parseRemoteManifestVersion(_updatePayload, "thepixelgardener.barcraft")
+    var cmp = remote ? OmarchyFiles.compareSemver(remote, pluginVersion) : null
+    if (!remote || cmp === null) {
+      updateState = "error"
+      notice("status.updateCheckFailed", "", true)
+      return
+    }
+    remoteVersion = remote
+    if (cmp > 0) {
+      updateState = "available"
+      notice("status.updateAvailable", remote, false)
+    } else if (cmp === 0) {
+      updateState = "uptodate"
+      notice("status.updateCurrent", pluginVersion, false)
+    } else {
+      updateState = "ahead"
+      notice("status.updateAhead", pluginVersion, false)
+    }
+  }
+
+  function requestPluginUpdate() {
+    engine.runCommand(["omarchy-launch-floating-terminal-with-presentation", "omarchy plugin update thepixelgardener.barcraft"])
+  }
+
+  function openRepository() {
+    engine.runCommand(["xdg-open", repositoryUrl])
+  }
+
+  function openIssues() {
+    engine.runCommand(["xdg-open", issuesUrl])
+  }
+
+  function openShareSkins() {
+    engine.runCommand(["xdg-open", shareSkinsUrl])
+  }
+
+  Timer {
+    id: updateCheckWatchdog
+    interval: 8000
+    repeat: false
+    onTriggered: {
+      if (!updateCheckProc.running) return
+      integrations._updateTimedOut = true
+      updateCheckProc.running = false
+      integrations.updateState = "error"
+      integrations.notice("status.updateCheckFailed", "", true)
+    }
+  }
+
+  Process {
+    id: updateCheckProc
+    command: ["bash", "-c",
+      "set -o pipefail; curl -fsSL --proto =https --proto-redir =https --tlsv1.2 --connect-timeout 4 --max-redirs 3 --max-time 6 --max-filesize 16384 \"$1\" 2>/dev/null | head -c 16385",
+      "bash", integrations.remoteManifestUrl]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        integrations._updatePayload = text
+        integrations._updateStreamDone = true
+        integrations._finishUpdateCheck()
+      }
+    }
+    onExited: function(code) {
+      integrations._updateExitCode = code
+      integrations._updateProcDone = true
+      integrations._finishUpdateCheck()
+    }
+  }
+}
