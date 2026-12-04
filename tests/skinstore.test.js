@@ -43,12 +43,81 @@ function runWriteFile(dest, content, opts) {
     String(o.removeAfter || ""),
     String(o.expect || ""),
     String(o.expectOld || "")
-  ], { input: text, encoding: "utf8" })
+  ], { input: text, encoding: "utf8", env: o.env || process.env })
   return r.status
 }
 
-function runRemoveSkins(paths) {
-  const r = spawnSync("sh", ["-c", P.REMOVE_SKIN_FILES_SCRIPT, "sh", ...paths], { encoding: "utf8" })
+const REAL_MV = spawnSync("sh", ["-c", "command -v mv"], { encoding: "utf8" }).stdout.trim()
+
+const REAL_RM = spawnSync("sh", ["-c", "command -v rm"], { encoding: "utf8" }).stdout.trim()
+
+// Fake `mv` and `rm` on PATH that let "another program" act at the exact
+// moment a script replaces or removes `target`, whichever command it uses:
+// plan.replace covers each move onto `target` (`mv --exchange`, its swap back,
+// or a plain `mv`), and plan.take each move or `rm` of `target` itself. Calls of
+// each kind are numbered from 1: `before[n]` is saved over `target` by rename
+// just before call n, `after[n]` just after it, call n fails outright when
+// `fail` lists n, and `signal[n]` ("TERM", "KILL") is sent to the script right
+// after call n, the way SkinStore's watchdog stops a job. `holdAfter[n]` starts
+// an editor right after call n that opens `target` for writing, then waits for
+// `release()` and writes its text in place.
+function mvRaceEnv(root, target, plan) {
+  const dir = fs.mkdtempSync(path.join(root, "mv-shim-"))
+  for (const kind of ["replace", "take"]) {
+    const p = plan[kind] || {}
+    for (const [n, body] of Object.entries(p.before || {})) fs.writeFileSync(path.join(dir, kind + "-before-" + n), body, "utf8")
+    for (const [n, body] of Object.entries(p.after || {})) fs.writeFileSync(path.join(dir, kind + "-after-" + n), body, "utf8")
+    for (const n of p.fail || []) fs.writeFileSync(path.join(dir, kind + "-fail-" + n), "", "utf8")
+    for (const [n, sig] of Object.entries(p.signal || {})) fs.writeFileSync(path.join(dir, kind + "-signal-" + n), sig, "utf8")
+    for (const [n, body] of Object.entries(p.holdAfter || {})) fs.writeFileSync(path.join(dir, kind + "-hold-" + n), body, "utf8")
+  }
+  const shim =
+    "#!/bin/sh\n" +
+    "mvr=" + JSON.stringify(REAL_MV) + "; rmr=" + JSON.stringify(REAL_RM) + "\n" +
+    "d=" + JSON.stringify(dir) + "; target=" + JSON.stringify(target) + "\n" +
+    "if [ \"${0##*/}\" = rm ]; then real=$rmr; else real=$mvr; eval \"last=\\${$#}\"; fi\n" +
+    "if [ \"$real\" = \"$mvr\" ] && [ \"$last\" = \"$target\" ]; then k=replace\n" +
+    "else case \" $* \" in *\" -- $target \"*) k=take ;; *) exec \"$real\" \"$@\" ;; esac; fi\n" +
+    "n=$(cat \"$d/count-$k\" 2>/dev/null || echo 0); n=$((n + 1)); echo \"$n\" > \"$d/count-$k\"\n" +
+    "[ -f \"$d/$k-before-$n\" ] && \"$mvr\" -fT -- \"$d/$k-before-$n\" \"$target\"\n" +
+    "[ -f \"$d/$k-fail-$n\" ] && exit 1\n" +
+    "\"$real\" \"$@\"; rc=$?\n" +
+    "[ -f \"$d/$k-after-$n\" ] && \"$mvr\" -fT -- \"$d/$k-after-$n\" \"$target\"\n" +
+    "if [ -f \"$d/$k-hold-$n\" ]; then\n" +
+    "  ( exec 3<>\"$target\"; : > \"$d/holding\"\n" +
+    "    while [ ! -f \"$d/release\" ]; do sleep 0.02; done\n" +
+    "    truncate -s 0 /dev/fd/3; cat \"$d/$k-hold-$n\" >&3; : > \"$d/written\" ) </dev/null >/dev/null 2>&1 &\n" +
+    "  while [ ! -f \"$d/holding\" ]; do sleep 0.01; done\n" +
+    "fi\n" +
+    "[ -f \"$d/$k-signal-$n\" ] && kill -\"$(cat \"$d/$k-signal-$n\")\" \"$PPID\"\n" +
+    "exit $rc\n"
+  fs.writeFileSync(path.join(dir, "mv"), shim, { mode: 0o755 })
+  fs.writeFileSync(path.join(dir, "rm"), shim, { mode: 0o755 })
+  return {
+    env: Object.assign({}, process.env, { PATH: dir + ":" + process.env.PATH }),
+    calls: kind => {
+      const f = path.join(dir, "count-" + kind)
+      return fs.existsSync(f) ? Number(fs.readFileSync(f, "utf8")) : 0
+    },
+    // Lets a held editor write, and waits until it has.
+    release: () => {
+      fs.writeFileSync(path.join(dir, "release"), "")
+      spawnSync("sh", ["-c", "while [ ! -f \"$1\" ]; do sleep 0.02; done", "sh", path.join(dir, "written")], { timeout: 5000 })
+    }
+  }
+}
+
+function runRemoveIfUnchanged(file, hash, env) {
+  return spawnSync("sh", ["-c", P.REMOVE_IF_UNCHANGED_SCRIPT, "sh", file, hash], { env: env || process.env }).status
+}
+
+function leftoverTemps(dir) {
+  return fs.readdirSync(dir).filter(name => name.indexOf(".barcraft.") === 0)
+}
+
+// `pairs` is [path, md5, path, md5, ...], as SkinStore.removeSkinFiles passes them.
+function runRemoveSkins(pairs, env) {
+  const r = spawnSync("sh", ["-c", P.REMOVE_SKIN_FILES_SCRIPT, "sh", ...pairs], { encoding: "utf8", env: env || process.env })
   return r.status
 }
 
@@ -163,7 +232,7 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
       },
       removeSkinFiles: (paths, done) => {
         const exec = () => {
-          const code = runRemoveSkins(paths)
+          const code = runRemoveSkins(paths.flatMap(p => [p, P.sanitizeMd5(hashes[p])]))
           if (code === 0) paths.forEach(p => { delete hashes[p] })
           if (done) done(code === 0, code)
         }
@@ -171,9 +240,14 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
         else exec()
       },
       // Mirrors SkinStore.removeLegacySibling.
-      removeLegacySibling: p => {
+      removeLegacySibling: (p, onKept) => {
         const sibling = ctx.store.legacySiblingPath(p)
-        if (sibling) ctx.store.removeSkinFiles([sibling], ok => { if (!ok) rescans++ })
+        if (!sibling || !hashes[sibling]) return
+        ctx.store.removeSkinFiles([sibling], (ok, code) => {
+          if (ok) return
+          rescans++
+          if ((code === 3 || code === 5) && onKept) onKept()
+        })
       }
     }
   })
@@ -218,6 +292,7 @@ test("failed delete preserves Studio state, monitor assignments, and reports err
     h.ctx.userSkins = [skin]
     h.ctx.activeSkinId = "neon"
     h.ctx.monitorSkins = { "DP-2": "neon" }
+    h.ctx.store.recordHash(file, content)
 
     // Make skin directory read-only (skip assertion if running as root, since root ignores 0555).
     fs.chmodSync(env.userDir, 0o555)
@@ -247,6 +322,8 @@ test("confirmed delete removes both primary and shadowed legacy skin files", () 
     const skin = Object.assign(P.parseToml(content, "neon", "user"), { id: "neon", path: primary })
     h.ctx.userSkins = [skin]
     h.ctx.monitorSkins = { "DP-2": "neon" }
+    h.ctx.store.recordHash(primary, content)
+    h.ctx.store.recordHash(legacy, content)
 
     h.ctx.deleteUserSkin("neon")
     assert.strictEqual(fs.existsSync(primary), false)
@@ -254,6 +331,101 @@ test("confirmed delete removes both primary and shadowed legacy skin files", () 
     assert.strictEqual(h.ctx.userSkins.length, 0)
     assert.strictEqual(h.ctx.monitorSkins["DP-2"], undefined)
     assert.strictEqual(h.notices[h.notices.length - 1].key, "status.deleted")
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("delete keeps a skin edited on disk since the last scan and asks again", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.userDir, "neon.toml")
+    const content = P.serializeToml(P.normalizeSkin({ id: "neon", name: "Neon", height: 34 }, "neon", "user"))
+    const edited = content.replace(/height\s*=\s*34/, "height = 40")
+    assert.notStrictEqual(edited, content)
+    fs.writeFileSync(file, content, "utf8")
+    const h = loadEngineHarness(env.userDir, env.legacyDir)
+    h.ctx.userSkins = [Object.assign(P.parseToml(content, "neon", "user"), { id: "neon", path: file })]
+    h.ctx.store.recordHash(file, content)
+    fs.writeFileSync(file, edited, "utf8")
+
+    h.ctx.deleteUserSkin("neon")
+    assert.strictEqual(fs.readFileSync(file, "utf8"), edited)
+    assert.strictEqual(h.ctx.userSkins.length, 1)
+    assert.strictEqual(h.getRescans(), 1)
+    assert.deepStrictEqual(h.notices[h.notices.length - 1], { key: "status.deleteChangedExternally", arg: "Neon", isError: true })
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
+
+    // After the rescan has read the edit, deleting again removes it.
+    h.ctx.store.recordHash(file, edited)
+    h.ctx.deleteUserSkin("neon")
+    assert.strictEqual(fs.existsSync(file), false)
+    assert.strictEqual(h.notices[h.notices.length - 1].key, "status.deleted")
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("delete never removes a skin file Barcraft has not read", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.userDir, "neon.toml")
+    const content = P.serializeToml(P.normalizeSkin({ id: "neon", name: "Neon", height: 34 }, "neon", "user"))
+    fs.writeFileSync(file, content, "utf8")
+    const h = loadEngineHarness(env.userDir, env.legacyDir)
+    h.ctx.userSkins = [Object.assign(P.parseToml(content, "neon", "user"), { id: "neon", path: file })]
+
+    h.ctx.deleteUserSkin("neon")
+    assert.strictEqual(fs.readFileSync(file, "utf8"), content)
+    assert.strictEqual(h.notices[h.notices.length - 1].key, "status.deleteChangedExternally")
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("delete keeps the shadowed legacy copy when it changed since the last scan", () => {
+  const env = makeTempEnv()
+  try {
+    const primary = path.join(env.userDir, "neon.toml")
+    const legacy = path.join(env.legacyDir, "neon.toml")
+    const content = P.serializeToml(P.normalizeSkin({ id: "neon", name: "Neon", height: 34 }, "neon", "user"))
+    const edited = content.replace(/height\s*=\s*34/, "height = 28")
+    assert.notStrictEqual(edited, content)
+    fs.writeFileSync(primary, content, "utf8")
+    fs.writeFileSync(legacy, content, "utf8")
+    const h = loadEngineHarness(env.userDir, env.legacyDir)
+    h.ctx.userSkins = [Object.assign(P.parseToml(content, "neon", "user"), { id: "neon", path: primary })]
+    h.ctx.store.recordHash(primary, content)
+    h.ctx.store.recordHash(legacy, content)
+    fs.writeFileSync(legacy, edited, "utf8")
+
+    h.ctx.deleteUserSkin("neon")
+    assert.strictEqual(fs.existsSync(primary), false)
+    assert.strictEqual(fs.readFileSync(legacy, "utf8"), edited)
+    assert.strictEqual(h.ctx.userSkins.length, 0)
+    assert.deepStrictEqual(h.notices[h.notices.length - 1], { key: "status.legacyCopyKept", arg: "Neon", isError: true })
+    assert.deepStrictEqual(leftoverTemps(env.legacyDir), [])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("REMOVE_SKIN_FILES_SCRIPT puts back a skin saved just before it is taken aside, and wants path/MD5 pairs", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.userDir, "neon.toml")
+    const ours = "[bar-skin]\nname = \"Neon\"\nheight = 34\n"
+    const theirs = "[bar-skin]\nname = \"Neon\"\nheight = 44\n"
+    fs.writeFileSync(file, ours, "utf8")
+    const race = mvRaceEnv(env.root, file, { take: { before: { 1: theirs } } })
+    assert.strictEqual(runRemoveSkins([file, md5(ours)], race.env), 3)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), theirs)
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
+
+    assert.strictEqual(runRemoveSkins([file]), 1)
+    assert.strictEqual(fs.existsSync(file), true)
+    assert.strictEqual(runRemoveSkins([file, md5(theirs), path.join(env.userDir, "gone.toml"), md5(ours)]), 0)
+    assert.strictEqual(fs.existsSync(file), false)
   } finally {
     cleanupDir(env.root)
   }
@@ -283,11 +455,49 @@ test("concurrent external edit blocks silent overwrite, keeps draft, and lets co
     assert.strictEqual(h.ctx.committedSkin.height, 40)
     assert.strictEqual(fs.readFileSync(file, "utf8"), external)
     assert.ok(h.getRescans() >= 1)
+    // The rescan reads the external version the user is now warned about.
+    h.hashes[file] = md5(external)
 
     // Confirmed overwrite writes Studio's version cleanly.
     h.ctx.saveUserSkin("Studio Skin", true, "")
     assert.strictEqual(h.notices[h.notices.length - 1].key, "status.saved")
     assert.strictEqual(h.ctx.hasCustomDraft, false)
+    assert.strictEqual(P.parseToml(fs.readFileSync(file, "utf8"), "studio-skin", "user").height, 40)
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("a confirmed overwrite still stops for an edit made after the warning", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.userDir, "studio-skin.toml")
+    const initial = P.serializeToml(P.normalizeSkin({ id: "studio-skin", name: "Studio Skin", height: 30 }, "studio-skin", "user"))
+    const external = P.serializeToml(P.normalizeSkin({ id: "studio-skin", name: "Studio Skin", height: 46 }, "studio-skin", "user"))
+    const later = P.serializeToml(P.normalizeSkin({ id: "studio-skin", name: "Studio Skin", height: 52 }, "studio-skin", "user"))
+    fs.writeFileSync(file, initial, "utf8")
+    const h = loadEngineHarness(env.userDir, env.legacyDir)
+    h.ctx.userSkins = [Object.assign(P.parseToml(initial, "studio-skin", "user"), { id: "studio-skin", path: file })]
+    h.ctx.activeSkinId = "studio-skin"
+    h.hashes[file] = md5(initial)
+
+    h.ctx.updateField("height", 40, "")
+    fs.writeFileSync(file, external, "utf8")
+    h.ctx.saveUserSkin("Studio Skin", false, "")
+    assert.strictEqual(h.notices[h.notices.length - 1].key, "status.saveChangedExternally")
+    h.hashes[file] = md5(external)
+
+    // Another edit lands after the warning, before the user confirms.
+    fs.writeFileSync(file, later, "utf8")
+    h.ctx.saveUserSkin("Studio Skin", true, "")
+    assert.strictEqual(h.notices[h.notices.length - 1].key, "status.saveChangedExternally")
+    assert.strictEqual(fs.readFileSync(file, "utf8"), later)
+    assert.strictEqual(h.ctx.hasCustomDraft, true)
+
+    // Once the rescan has read it, confirming again overwrites that version.
+    h.hashes[file] = md5(later)
+    h.ctx.saveUserSkin("Studio Skin", true, "")
+    assert.strictEqual(h.notices[h.notices.length - 1].key, "status.saved")
     assert.strictEqual(P.parseToml(fs.readFileSync(file, "utf8"), "studio-skin", "user").height, 40)
   } finally {
     cleanupDir(env.root)
@@ -398,6 +608,7 @@ test("delete commits on the skin's own file even when its legacy sibling can't b
     const skin = Object.assign(P.parseToml(content, "neon", "user"), { id: "neon", path: primary })
     h.ctx.userSkins = [skin]
     h.ctx.activeSkinId = "neon"
+    h.ctx.store.recordHash(primary, content)
 
     h.ctx.deleteUserSkin("neon")
     assert.strictEqual(fs.existsSync(primary), false)
@@ -428,6 +639,7 @@ test("rename removes the shadowed legacy copy of the old name", () => {
     h.ctx.userSkins = [skin]
     h.ctx.activeSkinId = "foo"
     h.ctx.store.recordHash(primary, content)
+    h.ctx.store.recordHash(legacy, content)
 
     assert.strictEqual(h.ctx.renameUserSkin("foo", "Bar"), "bar")
     assert.strictEqual(fs.existsSync(path.join(env.userDir, "bar.toml")), true)
@@ -858,23 +1070,20 @@ test("WRITE_FILE_SCRIPT rollback preserves an external edit that replaced dest b
     const externalBody = "[bar-skin]\nname = \"External\"\nheight = 48\n"
     fs.writeFileSync(oldFile, oldBody, "utf8")
 
-    // Intercept `rm -- "$old"` to simulate another writer replacing destFile right
-    // before oldFile fails to unlink and rollback runs.
+    // Make taking oldFile aside fail, with another writer replacing destFile at
+    // that moment, so rollback runs against the external edit.
     const externalSrc = path.join(env.root, "external-src.toml")
     fs.writeFileSync(externalSrc, externalBody, "utf8")
-    const fakeBin = path.join(env.root, "fake-rm-bin")
+    const fakeBin = path.join(env.root, "fake-mv-bin")
     fs.mkdirSync(fakeBin, { recursive: true })
-    const rmShim = path.join(fakeBin, "rm")
     fs.writeFileSync(
-      rmShim,
+      path.join(fakeBin, "mv"),
       "#!/bin/sh\n" +
-      "for arg in \"$@\"; do\n" +
-      "  if [ \"$arg\" = " + JSON.stringify(oldFile) + " ]; then\n" +
-      "    cp -- " + JSON.stringify(externalSrc) + " " + JSON.stringify(destFile) + "\n" +
-      "    exit 1\n" +
-      "  fi\n" +
-      "done\n" +
-      "exec /bin/rm \"$@\"\n",
+      "case \" $* \" in *\" -- " + oldFile + " \"*)\n" +
+      "  cp -- " + JSON.stringify(externalSrc) + " " + JSON.stringify(destFile) + "\n" +
+      "  exit 1 ;;\n" +
+      "esac\n" +
+      "exec " + JSON.stringify(REAL_MV) + " \"$@\"\n",
       { mode: 0o755 }
     )
 
@@ -889,6 +1098,346 @@ test("WRITE_FILE_SCRIPT rollback preserves an external edit that replaced dest b
     assert.strictEqual(r.status, 4)
     assert.strictEqual(fs.readFileSync(destFile, "utf8"), externalBody)
     assert.strictEqual(fs.readFileSync(oldFile, "utf8"), oldBody)
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("WRITE_FILE_SCRIPT puts back a save another program makes between the hash check and the swap", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.root, "shell.toml")
+    const base = "[font]\nbase-size = 12\n"
+    const theirs = "[font]\nbase-size = 14\n"
+    const ours = base + "\n[bar] # barcraft\nicon-slot = 34 # barcraft\n"
+    fs.writeFileSync(file, base, "utf8")
+    const race = mvRaceEnv(env.root, file, { replace: { before: { 1: theirs } } })
+    assert.strictEqual(runWriteFile(file, ours, { expect: md5(base), env: race.env }), 3)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), theirs)
+    assert.strictEqual(race.calls("replace"), 2)
+    assert.deepStrictEqual(leftoverTemps(env.root), [])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("WRITE_FILE_SCRIPT keeps both saves that race its swap and swap back, the newest in place", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.root, "omarchy-menu.jsonc")
+    const base = "{\n}\n"
+    const first = "{\n  \"a\": {}\n}\n"
+    const second = "{\n  \"a\": {},\n  \"b\": {}\n}\n"
+    fs.writeFileSync(file, base, "utf8")
+    const race = mvRaceEnv(env.root, file, { replace: { before: { 1: first, 2: second } } })
+    assert.strictEqual(runWriteFile(file, "{\n  \"barcraft\": {}\n}\n", { expect: md5(base), env: race.env }), 5)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), second)
+    assert.strictEqual(race.calls("replace"), 3)
+    const kept = leftoverTemps(env.root).map(name => fs.readFileSync(path.join(env.root, name), "utf8"))
+    assert.deepStrictEqual(kept, [first])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("an editor that opens Barcraft's briefly visible copy keeps its save when Barcraft swaps back", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.root, "shell.toml")
+    const base = "[font]\nbase-size = 12\n"
+    const theirs = "[font]\nbase-size = 14\n"
+    const editor = "[font]\nbase-size = 16\n# editor\n"
+    fs.writeFileSync(file, base, "utf8")
+    // A save lands before the swap, so Barcraft swaps back; meanwhile an editor
+    // has opened the path while Barcraft's copy was there and writes later.
+    const race = mvRaceEnv(env.root, file, { replace: { before: { 1: theirs }, holdAfter: { 1: editor } } })
+    const code = runWriteFile(file, base + "# ours\n", { expect: md5(base), env: race.env })
+    race.release()
+    assert.strictEqual(code, 5)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), editor)
+    const kept = leftoverTemps(env.root).map(name => fs.readFileSync(path.join(env.root, name), "utf8"))
+    assert.deepStrictEqual(kept, [theirs])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("WRITE_FILE_SCRIPT reports a conflict and keeps a save that lands right after its swap", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.root, "shell.toml")
+    const base = "[font]\nbase-size = 12\n"
+    const theirs = "[font]\nbase-size = 16\n"
+    fs.writeFileSync(file, base, "utf8")
+    const race = mvRaceEnv(env.root, file, { replace: { after: { 1: theirs } } })
+    assert.strictEqual(runWriteFile(file, base + "# ours\n", { expect: md5(base), env: race.env }), 3)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), theirs)
+    assert.deepStrictEqual(leftoverTemps(env.root), [])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("WRITE_FILE_SCRIPT keeps the other program's version beside the file if the swap back fails", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.root, "shell.toml")
+    const base = "[font]\nbase-size = 12\n"
+    const theirs = "[font]\nbase-size = 18\n"
+    fs.writeFileSync(file, base, "utf8")
+    const race = mvRaceEnv(env.root, file, { replace: { before: { 1: theirs }, fail: [2] } })
+    assert.strictEqual(runWriteFile(file, base + "# ours\n", { expect: md5(base), env: race.env }), 5)
+    const kept = leftoverTemps(env.root)
+    assert.strictEqual(kept.length, 1)
+    assert.strictEqual(fs.readFileSync(path.join(env.root, kept[0]), "utf8"), theirs)
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("WRITE_FILE_SCRIPT steps back while another program holds the file open to save in place", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.root, "shell.toml")
+    const base = "[font]\nbase-size = 12\n"
+    const theirs = "[font]\nbase-size = 20\n"
+    fs.writeFileSync(file, base, "utf8")
+    // An editor that saves in place opened the file before Barcraft's swap and
+    // writes after Barcraft has checked it.
+    const fd = fs.openSync(file, "r+")
+    try {
+      assert.strictEqual(runWriteFile(file, base + "# ours\n", { expect: md5(base) }), 3)
+      fs.ftruncateSync(fd, 0)
+      fs.writeSync(fd, theirs, 0, "utf8")
+    } finally {
+      fs.closeSync(fd)
+    }
+    assert.strictEqual(fs.readFileSync(file, "utf8"), theirs)
+    assert.deepStrictEqual(leftoverTemps(env.root), [])
+
+    // Something only reading the file does not hold Barcraft up.
+    const rfd = fs.openSync(file, "r")
+    try {
+      assert.strictEqual(runWriteFile(file, theirs + "# ours\n", { expect: md5(theirs) }), 0)
+    } finally {
+      fs.closeSync(rfd)
+    }
+    assert.strictEqual(fs.readFileSync(file, "utf8"), theirs + "# ours\n")
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("WRITE_FILE_SCRIPT writes nothing when the system cannot swap files atomically", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.root, "shell.toml")
+    const base = "[font]\nbase-size = 12\n"
+    fs.writeFileSync(file, base, "utf8")
+    const race = mvRaceEnv(env.root, file, { replace: { fail: [1] } })
+    assert.strictEqual(runWriteFile(file, base + "# ours\n", { expect: md5(base), env: race.env }), 6)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), base)
+    assert.deepStrictEqual(leftoverTemps(env.root), [])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("editSharedFile re-applies Barcraft's menu block on top of a save that raced it", () => {
+  const env = makeTempEnv()
+  try {
+    const qml = fs.readFileSync(path.join(__dirname, "..", "SkinStore.qml"), "utf8")
+    const m = qml.match(/^  (function editSharedFile\([^\n]*\) \{[\s\S]*?^  \})/m)
+    assert.ok(m, "missing editSharedFile in SkinStore.qml")
+    const file = path.join(env.root, "omarchy-menu.jsonc")
+    const base = "{\n  \"mine\": { \"label\": \"Mine\" }\n}\n"
+    const theirs = "{\n  \"mine\": { \"label\": \"Mine\" },\n  \"added\": { \"label\": \"Added meanwhile\" }\n}\n"
+    fs.writeFileSync(file, base, "utf8")
+    const race = mvRaceEnv(env.root, file, { replace: { before: { 1: theirs } } })
+    const writes = []
+    const store = {
+      readTextFile(p, done) {
+        const r = spawnSync("sh", ["-c", P.READ_FILE_SCRIPT, "sh", p], { encoding: "utf8" })
+        done(r.status === 0 ? "ok" : (r.status === 3 ? "missing" : "error"), r.stdout)
+      },
+      writeFile(p, text, done, opts) {
+        const code = runWriteFile(p, text, { expect: opts.expect, env: race.env })
+        writes.push(code)
+        done(code === 0, code)
+      }
+    }
+    const ctx = vm.createContext({ store, readTextFile: store.readTextFile, Qt: { md5 }, console })
+    vm.runInContext(m[1].replace("function editSharedFile", "store.editSharedFile = function"), ctx)
+    const entries = [["appearance.top-bar.barcraft", { label: "Barcraft" }]]
+    let result = null
+    store.editSharedFile(file, current => P.applyMenuBlock(current, entries), ok => { result = ok })
+    assert.strictEqual(result, true)
+    assert.deepStrictEqual(writes, [3, 0])
+    const final = fs.readFileSync(file, "utf8")
+    assert.strictEqual(final, P.applyMenuBlock(theirs, entries))
+    assert.ok(final.indexOf("Added meanwhile") !== -1)
+    assert.ok(final.indexOf("barcraft:begin") !== -1)
+    assert.deepStrictEqual(leftoverTemps(env.root), [])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("a watchdog stop right after the swap lets the write finish and keep the other program's save", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.root, "shell.toml")
+    const base = "[font]\nbase-size = 12\n"
+    const theirs = "[font]\nbase-size = 14\n"
+    fs.writeFileSync(file, base, "utf8")
+    const race = mvRaceEnv(env.root, file, { replace: { before: { 1: theirs }, signal: { 1: "TERM" } } })
+    assert.strictEqual(runWriteFile(file, base + "# ours\n", { expect: md5(base), env: race.env }), 3)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), theirs)
+    assert.deepStrictEqual(leftoverTemps(env.root), [])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("SIGKILL right after the swap leaves the other program's save beside the file, never deleted", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.root, "shell.toml")
+    const base = "[font]\nbase-size = 12\n"
+    const theirs = "[font]\nbase-size = 14\n"
+    fs.writeFileSync(file, base, "utf8")
+    const race = mvRaceEnv(env.root, file, { replace: { before: { 1: theirs }, signal: { 1: "KILL" } } })
+    assert.strictEqual(runWriteFile(file, base + "# ours\n", { expect: md5(base), env: race.env }), null)
+    const kept = leftoverTemps(env.root).map(name => fs.readFileSync(path.join(env.root, name), "utf8"))
+    assert.deepStrictEqual(kept, [theirs])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("a watchdog stop while a file is taken aside lets the removal finish and put a changed file back", () => {
+  const env = makeTempEnv()
+  try {
+    const hook = path.join(env.root, "barcraft-sync")
+    const ours = "#!/bin/bash\n# Added by Barcraft\n"
+    const theirs = ours + "echo mine\n"
+    fs.writeFileSync(hook, ours, "utf8")
+    const race = mvRaceEnv(env.root, hook, { take: { before: { 1: theirs }, signal: { 1: "TERM" } } })
+    assert.strictEqual(runRemoveIfUnchanged(hook, md5(ours), race.env), 3)
+    assert.strictEqual(fs.readFileSync(hook, "utf8"), theirs)
+    assert.deepStrictEqual(leftoverTemps(env.root), [])
+
+    const kill = mvRaceEnv(env.root, hook, { take: { signal: { 1: "KILL" } } })
+    assert.strictEqual(runRemoveIfUnchanged(hook, md5(ours), kill.env), null)
+    const kept = leftoverTemps(env.root).map(name => fs.readFileSync(path.join(env.root, name), "utf8"))
+    assert.deepStrictEqual(kept, [theirs])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("REMOVE_IF_UNCHANGED_SCRIPT removes a file only while it is still the expected version", () => {
+  const env = makeTempEnv()
+  try {
+    const hook = path.join(env.root, "barcraft-sync")
+    const ours = "#!/bin/bash\n# Added by Barcraft\n"
+    fs.writeFileSync(hook, ours, "utf8")
+    assert.strictEqual(runRemoveIfUnchanged(hook, md5(ours)), 0)
+    assert.strictEqual(fs.existsSync(hook), false)
+    assert.strictEqual(runRemoveIfUnchanged(hook, md5(ours)), 3)
+
+    const edited = ours + "echo mine\n"
+    fs.writeFileSync(hook, edited, "utf8")
+    assert.strictEqual(runRemoveIfUnchanged(hook, md5(ours)), 3)
+    assert.strictEqual(fs.readFileSync(hook, "utf8"), edited)
+    assert.deepStrictEqual(leftoverTemps(env.root), [])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("REMOVE_IF_UNCHANGED_SCRIPT puts back a save that lands just before it takes the file aside", () => {
+  const env = makeTempEnv()
+  try {
+    const hook = path.join(env.root, "barcraft-sync")
+    const ours = "#!/bin/bash\n# Added by Barcraft\n"
+    const theirs = ours + "echo mine\n"
+    fs.writeFileSync(hook, ours, "utf8")
+    const race = mvRaceEnv(env.root, hook, { take: { before: { 1: theirs } } })
+    assert.strictEqual(runRemoveIfUnchanged(hook, md5(ours), race.env), 3)
+    assert.strictEqual(fs.readFileSync(hook, "utf8"), theirs)
+    assert.strictEqual(race.calls("take"), 1)
+    assert.deepStrictEqual(leftoverTemps(env.root), [])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("REMOVE_IF_UNCHANGED_SCRIPT leaves a file another program holds open to save in place", () => {
+  const env = makeTempEnv()
+  try {
+    const hook = path.join(env.root, "barcraft-sync")
+    const ours = "#!/bin/bash\n# Added by Barcraft\n"
+    const theirs = ours + "echo mine\n"
+    fs.writeFileSync(hook, ours, "utf8")
+    const fd = fs.openSync(hook, "r+")
+    try {
+      assert.strictEqual(runRemoveIfUnchanged(hook, md5(ours)), 3)
+      fs.writeSync(fd, theirs, 0, "utf8")
+    } finally {
+      fs.closeSync(fd)
+    }
+    assert.strictEqual(fs.readFileSync(hook, "utf8"), theirs)
+
+    const rfd = fs.openSync(hook, "r")
+    try {
+      assert.strictEqual(runRemoveIfUnchanged(hook, md5(theirs)), 0)
+    } finally {
+      fs.closeSync(rfd)
+    }
+    assert.strictEqual(fs.existsSync(hook), false)
+    assert.deepStrictEqual(leftoverTemps(env.root), [])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("REMOVE_IF_UNCHANGED_SCRIPT keeps a changed file beside the path when the path is created again meanwhile", () => {
+  const env = makeTempEnv()
+  try {
+    const hook = path.join(env.root, "barcraft-sync")
+    const ours = "#!/bin/bash\n# Added by Barcraft\n"
+    const theirs = ours + "echo mine\n"
+    const newer = "#!/bin/bash\necho newer\n"
+    fs.writeFileSync(hook, ours, "utf8")
+    const race = mvRaceEnv(env.root, hook, { take: { before: { 1: theirs }, after: { 1: newer } } })
+    assert.strictEqual(runRemoveIfUnchanged(hook, md5(ours), race.env), 5)
+    assert.strictEqual(fs.readFileSync(hook, "utf8"), newer)
+    const kept = leftoverTemps(env.root)
+    assert.strictEqual(kept.length, 1)
+    assert.strictEqual(fs.readFileSync(path.join(env.root, kept[0]), "utf8"), theirs)
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("rename keeps the old skin file when another program saves it while Barcraft removes it", () => {
+  const env = makeTempEnv()
+  try {
+    const oldFile = path.join(env.userDir, "old.toml")
+    const destFile = path.join(env.userDir, "new.toml")
+    const oldBody = "[bar-skin]\nname = \"Old\"\nheight = 30\n"
+    const newBody = "[bar-skin]\nname = \"New\"\nheight = 30\n"
+    const theirs = "[bar-skin]\nname = \"Old\"\nheight = 44\n"
+    fs.writeFileSync(oldFile, oldBody, "utf8")
+    const race = mvRaceEnv(env.root, oldFile, { take: { before: { 1: theirs } } })
+    const code = runWriteFile(destFile, newBody, {
+      noClobber: true, removeAfter: oldFile, expectOld: md5(oldBody), env: race.env
+    })
+    assert.strictEqual(code, 3)
+    assert.strictEqual(fs.readFileSync(oldFile, "utf8"), theirs)
+    assert.strictEqual(fs.existsSync(destFile), false)
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
   } finally {
     cleanupDir(env.root)
   }
@@ -1190,6 +1739,28 @@ test("SCAN_SKINS_SCRIPT hashes the bytes on disk and stops at a hard cap however
     assert.strictEqual(parsed.rows.length, 1)
     assert.strictEqual(parsed.truncated, 1000, "hitting the hard cap reports 1000+")
     assert.ok(elapsed < 20000, "scan took " + elapsed + "ms")
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("has() rejects empty expect on unreadable files and WRITE_FILE_SCRIPT fails closed without expect or noClobber", () => {
+  const env = makeTempEnv()
+  try {
+    const unreadable = path.join(env.userDir, "secret.toml")
+    fs.writeFileSync(unreadable, "keep me\n", "utf8")
+    fs.chmodSync(unreadable, 0o000)
+    const rmRes = spawnSync("sh", ["-c", P.REMOVE_IF_UNCHANGED_SCRIPT, "sh", unreadable, ""], { encoding: "utf8" })
+    fs.chmodSync(unreadable, 0o600)
+    assert.strictEqual(rmRes.status, 3)
+    assert.strictEqual(fs.readFileSync(unreadable, "utf8"), "keep me\n")
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
+
+    const target = path.join(env.userDir, "guarded.toml")
+    fs.writeFileSync(target, "original\n", "utf8")
+    assert.strictEqual(runWriteFile(target, "overwrite\n", {}), 1)
+    assert.strictEqual(fs.readFileSync(target, "utf8"), "original\n")
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
   } finally {
     cleanupDir(env.root)
   }

@@ -6,29 +6,101 @@
 // No QML imports, so the regression tests in tests/ run it under node.
 
 // Verified atomic file I/O shell scripts shared by SkinStore.qml and tests.
+//
+// No hash-guarded step checks a file and then replaces or removes it as two
+// separate steps, because another program could save it in between:
+// - Replacing: the new file is swapped in with `mv --exchange` (renameat2
+//   RENAME_EXCHANGE), and the file that swap took out is checked afterwards.
+// - Removing: the file is renamed aside first, then checked.
+// If the file taken out isn't the expected version, or another process still
+// holds it open for writing (an in-place save in progress), it goes straight
+// back, so another program's save is never silently lost. In a race, a file is
+// deleted only if it is exactly the expected version or Barcraft's own
+// unchanged copy and nobody has it open for writing; anything else is kept. Without atomic
+// exchange (coreutils older than 9.5, or a filesystem without
+// RENAME_EXCHANGE) nothing is replaced.
+
+// Shell helpers the scripts below start with:
+//   has PATH MD5   PATH is a regular non-symlink file with that MD5.
+//   held PATH      another process has PATH open for writing. Once PATH has
+//                  been swapped or renamed out, only descriptors opened before
+//                  that can still reach it, so checking this before its hash
+//                  leaves no gap for an in-place save. Candidates come from the
+//                  `ino:` lines in /proc/*/fdinfo, so files on other (possibly
+//                  hung network) filesystems are never stat'ed; kernels without
+//                  that line get a full scan.
+//   take PATH MD5  removes PATH only if it is that version and not held.
+//                  Returns 0 removed, 2 missing, 3 changed (left in place),
+//                  1 failed, 5 changed while PATH was created again meanwhile
+//                  (the changed version is kept beside it as .barcraft.XXXXXX).
+// From the moment a script touches its target it ignores HUP, INT and TERM, so
+// a watchdog stop lets it finish instead of cutting it off mid-swap. Only
+// SIGKILL can still stop it there, and that leaves the previous version in a
+// .barcraft.XXXXXX file beside the target: nothing is deleted.
+var FILE_GUARDS =
+  "md5() { md5sum | cut -d' ' -f1; }; " +
+  "has() { [ -n \"$2\" ] && [ ! -L \"$1\" ] && [ -f \"$1\" ] && [ \"$(md5 < \"$1\")\" = \"$2\" ]; }; " +
+  "held() { " +
+  "  ino=$(stat -c %i -- \"$1\" 2>/dev/null) || return 1; " +
+  "  if grep -qs '^ino:' /proc/$$/fdinfo/0 /proc/$$/fdinfo/1 /proc/$$/fdinfo/2; then " +
+  "    set -- \"$1\" $(grep -rlsx -e \"ino:[[:space:]]*$ino\" /proc/[0-9]*/fdinfo); " +
+  "  else " +
+  "    set -- \"$1\" /proc/[0-9]*/fdinfo/*; " +
+  "  fi; " +
+  "  f=$1; shift; " +
+  "  for info in \"$@\"; do " +
+  "    [ \"${info%/fdinfo/*}/fd/${info##*/}\" -ef \"$f\" ] || continue; " +
+  "    fl=$(sed -n 's/^flags:[[:space:]]*//p' \"$info\" 2>/dev/null); " +
+  "    case $fl in *[123567]) return 0 ;; esac; " +
+  "  done; " +
+  "  return 1; " +
+  "}; " +
+  "take() { " +
+  "  [ -e \"$1\" ] || [ -L \"$1\" ] || return 2; " +
+  "  [ ! -L \"$1\" ] && [ -f \"$1\" ] || return 3; " +
+  "  aside=$(mktemp \"$(dirname -- \"$1\")/.barcraft.XXXXXX\") || return 1; " +
+  "  trap '' HUP INT TERM; " +
+  "  if ! mv -fT -- \"$1\" \"$aside\" 2>/dev/null; then " +
+  "    rm -f -- \"$aside\"; " +
+  "    [ -e \"$1\" ] || [ -L \"$1\" ] || return 2; " +
+  "    [ ! -L \"$1\" ] && [ -f \"$1\" ] && return 1; " +
+  "    return 3; " +
+  "  fi; " +
+  "  if ! held \"$aside\" && has \"$aside\" \"$2\"; then rm -f -- \"$aside\"; return 0; fi; " +
+  "  ln -P -- \"$aside\" \"$1\" 2>/dev/null || return 5; " +
+  "  rm -f -- \"$aside\"; " +
+  "  return 3; " +
+  "}; "
+
 // Exit codes for WRITE_FILE_SCRIPT:
 //   0 written (and old removed if requested)
 //   1 failed (or rolled back when old could not be removed)
 //   2 target already exists (noClobber)
-//   3 target or old file changed on disk since it was read (expect mismatch)
+//   3 target or old file changed on disk since it was read (expect mismatch),
+//     is open for writing elsewhere, or was replaced again right after
+//     Barcraft's write; the other program's version is left in place
 //   4 target written, old file could not be removed and rollback failed
+//   5 other programs' saves raced Barcraft's swap or removal so that two
+//     versions exist, or one could not go back in place; the newest stays at
+//     the path and the other is kept beside it as .barcraft.XXXXXX
+//   6 atomic exchange unavailable; nothing was written
 var WRITE_FILE_SCRIPT =
   "dest=$1; want=$2; noclobber=$3; mkexec=$4; old=$5; expect=$6; expect_old=$7; " +
-  "md5() { md5sum | cut -d' ' -f1; }; " +
+  FILE_GUARDS +
+  "swap() { mv --exchange -T -- \"$tmp\" \"$dest\" 2>/dev/null; }; " +
+  // Undoes a noClobber write whose old file can't go, removing the new file
+  // only while it is still exactly what Barcraft wrote.
   "rollback() { " +
   "  if [ \"$noclobber\" = 1 ]; then " +
-  "    if [ ! -e \"$dest\" ] && [ ! -L \"$dest\" ]; then exit \"$1\"; fi; " +
-  "    if [ ! -L \"$dest\" ] && [ -f \"$dest\" ] && [ \"$(md5 < \"$dest\")\" = \"$want\" ]; then " +
-  "      rm -f -- \"$dest\" 2>/dev/null; " +
-  "      [ ! -e \"$dest\" ] && exit \"$1\"; " +
-  "    fi; " +
+  "    take \"$dest\" \"$want\"; " +
+  "    case $? in 0|2) exit \"$1\" ;; esac; " +
   "  fi; " +
   "  exit 4; " +
   "}; " +
   "[ -n \"$dest\" ] && [ ! -L \"$dest\" ] || exit 1; " +
   "if [ \"$noclobber\" = 1 ] && [ -e \"$dest\" ]; then exit 2; fi; " +
   "if [ -n \"$old\" ] && [ \"$old\" != \"$dest\" ] && [ -n \"$expect_old\" ]; then " +
-  "  [ ! -L \"$old\" ] && [ -f \"$old\" ] && [ \"$(md5 < \"$old\")\" = \"$expect_old\" ] || exit 3; " +
+  "  has \"$old\" \"$expect_old\" || exit 3; " +
   "fi; " +
   "dir=$(dirname -- \"$dest\"); " +
   "mkdir -p -- \"$dir\" || exit 1; " +
@@ -41,45 +113,78 @@ var WRITE_FILE_SCRIPT =
   "if [ \"$mkexec\" = 1 ]; then chmod 0755 -- \"$tmp\" || exit 1; fi; " +
   "if [ \"$expect\" = missing ]; then ln -- \"$tmp\" \"$dest\" 2>/dev/null || exit 3; " +
   "elif [ \"$noclobber\" = 1 ]; then ln -- \"$tmp\" \"$dest\" 2>/dev/null || exit 2; " +
-  "else " +
-  "  if [ -n \"$expect\" ]; then " +
-  "    [ ! -L \"$dest\" ] && [ -f \"$dest\" ] && [ \"$(md5 < \"$dest\")\" = \"$expect\" ] || exit 3; " +
+  "elif [ -n \"$expect\" ]; then " +
+  "  has \"$dest\" \"$expect\" || exit 3; " +
+  "  trap '' HUP INT TERM; " +
+  "  if ! swap; then " +
+  "    [ -e \"$dest\" ] || [ -L \"$dest\" ] || exit 3; " +
+  "    exit 6; " +
   "  fi; " +
-  "  mv -fT -- \"$tmp\" \"$dest\" || exit 1; " +
+  // $tmp now holds what $dest held at the instant of the swap, so from here
+  // on it is only ever removed on purpose.
+  "  trap - EXIT; " +
+  "  if held \"$tmp\" || ! has \"$tmp\" \"$expect\"; then " +
+  "    if swap; then " +
+  // $tmp is now the copy that sat at $dest for a moment. It goes only while
+  // it is still exactly Barcraft's and nobody is writing into it.
+  "      if ! held \"$tmp\" && has \"$tmp\" \"$want\"; then rm -f -- \"$tmp\"; exit 3; fi; " +
+  // Something newer reached that copy (a save, or an editor that opened it):
+  // it goes back in place, and the save before it is kept beside it.
+  "      swap; " +
+  "      exit 5; " +
+  "    fi; " +
+  "    if [ ! -e \"$dest\" ] && [ ! -L \"$dest\" ] && ln -P -- \"$tmp\" \"$dest\" 2>/dev/null; then rm -f -- \"$tmp\"; exit 3; fi; " +
+  "    exit 5; " +
+  "  fi; " +
+  "else " +
+  "  exit 1; " +
   "fi; " +
   "rm -f -- \"$tmp\"; trap - EXIT; " +
-  "[ ! -L \"$dest\" ] && [ -f \"$dest\" ] && [ \"$(md5 < \"$dest\")\" = \"$want\" ] || exit 1; " +
+  // Another save that replaced ours right after the swap is the newer one.
+  "has \"$dest\" \"$want\" || { [ -n \"$expect\" ] && exit 3; exit 1; }; " +
   "if [ -n \"$old\" ] && [ \"$old\" != \"$dest\" ]; then " +
   "  if [ -L \"$old\" ] || { [ -e \"$old\" ] && [ ! -f \"$old\" ]; }; then rollback 1; fi; " +
   "  if [ -n \"$expect_old\" ]; then " +
-  "    if [ ! -f \"$old\" ] || [ \"$(md5 < \"$old\")\" != \"$expect_old\" ]; then rollback 3; fi; " +
-  "  fi; " +
-  "  if [ -f \"$old\" ]; then " +
+  "    take \"$old\" \"$expect_old\"; " +
+  "    case $? in 0) ;; 1) rollback 1 ;; 5) rollback 5 ;; *) rollback 3 ;; esac; " +
+  "  elif [ -f \"$old\" ]; then " +
   "    rm -- \"$old\" 2>/dev/null; " +
   "    if [ -e \"$old\" ]; then rollback 1; fi; " +
   "  fi; " +
   "fi"
 
-// Removes one or more regular non-symlink skin files and verifies none remain.
-// Exit codes: 0 removed (or already absent), 1 failed to remove / symlink.
+// Removes skin files given as PATH MD5 pairs, each only while it is still the
+// version Barcraft last scanned or wrote (see `take` in FILE_GUARDS). A file
+// with no recorded MD5 is one Barcraft never read, so it is kept.
+// Exit codes (the highest wins): 0 removed or already absent, 1 failed,
+//   3 changed since Barcraft read it, unknown, or not a regular file (kept),
+//   5 changed while the path was created again; the changed version is kept
+//     beside it as .barcraft.XXXXXX
 var REMOVE_SKIN_FILES_SCRIPT =
+  FILE_GUARDS +
+  "[ $(($# % 2)) = 0 ] || exit 1; " +
   "rc=0; " +
-  "for p in \"$@\"; do " +
+  "while [ $# -ge 2 ]; do " +
+  "  p=$1; h=$2; shift 2; " +
   "  [ -n \"$p\" ] || continue; " +
-  "  if [ -L \"$p\" ]; then rc=1; continue; fi; " +
-  "  if [ ! -e \"$p\" ]; then continue; fi; " +
-  "  if [ ! -f \"$p\" ]; then rc=1; continue; fi; " +
-  "  rm -- \"$p\" 2>/dev/null; " +
-  "  if [ -e \"$p\" ]; then rc=1; fi; " +
+  "  if [ -n \"$h\" ]; then take \"$p\" \"$h\"; r=$?; " +
+  "  elif [ -e \"$p\" ] || [ -L \"$p\" ]; then r=3; " +
+  "  else r=0; fi; " +
+  "  [ \"$r\" = 2 ] && r=0; " +
+  "  [ \"$r\" -gt \"$rc\" ] && rc=$r; " +
   "done; " +
   "exit \"$rc\""
 
-// Removes a regular file only while it still has the expected MD5.
-// Exit codes: 0 removed, 3 missing or changed, 1 failed.
+// Removes a regular file only while it still has the expected MD5 and no other
+// process has it open for writing (see `take` in FILE_GUARDS).
+// Exit codes: 0 removed, 3 missing or changed (left in place), 1 failed,
+//   5 changed while the path was created again; the changed version is kept
+//     beside it as .barcraft.XXXXXX
 var REMOVE_IF_UNCHANGED_SCRIPT =
-  "p=$1; h=$2; " +
-  "[ ! -L \"$p\" ] && [ -f \"$p\" ] && [ \"$(md5sum < \"$p\" | cut -d' ' -f1)\" = \"$h\" ] || exit 3; " +
-  "rm -- \"$p\" 2>/dev/null && [ ! -e \"$p\" ] || exit 1"
+  FILE_GUARDS +
+  "take \"$1\" \"$2\"; rc=$?; " +
+  "[ \"$rc\" = 2 ] && rc=3; " +
+  "exit \"$rc\""
 
 // Fresh uncached read of a regular non-symlink file (capped at 1 MiB so a
 // huge shared config file can never exhaust shell memory).

@@ -879,6 +879,11 @@ Item {
           return { ok: false, needsConfirm: true, slug: target.slug, conflictName: cleanName }
         }
       }
+    } else if (target.overwrite) {
+      // A confirmed overwrite replaces the version the user was warned about,
+      // which is the one Barcraft last read. An edit made after that warning
+      // was never part of the choice, so it stops the save again.
+      expectHash = SkinParser.sanitizeMd5(store.hashForPath(dest)) || "missing"
     }
 
     store.writeFile(dest, SkinParser.serializeToml(toSave), function(ok, code) {
@@ -887,6 +892,7 @@ Item {
           store.rescan()
           engine.notice("status.saveChangedExternally", cleanName, true)
         } else {
+          if (code === 5) store.rescan()
           engine.notice(code === 2 ? "status.saveExists" : "status.saveFailed", slug, true)
         }
         return
@@ -960,6 +966,7 @@ Item {
           store.rescan()
           engine.notice("status.renamePartial", cleanName, true)
         } else {
+          if (code === 5) store.rescan()
           engine.notice(code === 2 ? "status.saveExists" : "status.saveFailed", slug, true)
         }
         return
@@ -991,7 +998,7 @@ Item {
       engine.persistState()
       engine.skinRenamed(id, slug)
       engine.notice("status.renamed", cleanName, false)
-      if (removeOld) store.removeLegacySibling(removeOld)
+      if (removeOld) store.removeLegacySibling(removeOld, function() { engine.notice("status.legacyCopyKept", skin.name, true) })
     }, { noClobber: !sameFile, expect: sameFile ? oldHash : "", removeAfter: removeOld, expectOld: removeOld ? oldHash : "" })
     return slug
   }
@@ -1006,10 +1013,10 @@ Item {
     var victimPath = victim.path || skinPath(id)
 
     // Only remove from state and report success after confirmed file removal.
-    store.removeSkinFiles([victimPath], function(ok) {
+    store.removeSkinFiles([victimPath], function(ok, code) {
       if (!ok) {
         store.rescan()
-        engine.notice("status.deleteFailed", victim.name, true)
+        engine.notice(code === 3 ? "status.deleteChangedExternally" : "status.deleteFailed", victim.name, true)
         return
       }
       var kept = []
@@ -1034,7 +1041,7 @@ Item {
       engine.revision++
       engine.persistState()
       engine.notice("status.deleted", victim.name, false)
-      store.removeLegacySibling(victimPath)
+      store.removeLegacySibling(victimPath, function() { engine.notice("status.legacyCopyKept", victim.name, true) })
     })
   }
 
