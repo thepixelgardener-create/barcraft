@@ -93,10 +93,18 @@ Item {
   }
 
   // Best-effort cleanup after a delete or rename: the shadowed legacy copy
-  // with the same file name. The scan skips symlinks, so one never comes back.
-  function removeLegacySibling(filePath) {
+  // with the same file name, so it can't come back on the next rescan. Only a
+  // copy the scan read is touched (the scan skips symlinks, so those never
+  // come back), and only while it is still what the scan read; otherwise it
+  // stays and `onKept` is called.
+  function removeLegacySibling(filePath, onKept) {
     var sibling = legacySiblingPath(filePath)
-    if (sibling) removeSkinFiles([sibling], function(ok) { if (!ok) store.rescan() })
+    if (!sibling || !hashForPath(sibling)) return
+    removeSkinFiles([sibling], function(ok, code) {
+      if (ok) return
+      store.rescan()
+      if ((code === 3 || code === 5) && onKept) onKept()
+    })
   }
 
   // ---- Verified subprocess jobs --------------------------------------------
@@ -160,12 +168,18 @@ Item {
     job.start()
   }
 
-  // Atomic write verified by MD5. Exit codes:
+  // Atomic write verified by MD5 (OmarchyFiles.WRITE_FILE_SCRIPT). Exit codes:
   //   0 written (and removeAfter unlinked if requested)
   //   1 failed (or rolled back when removeAfter could not be removed)
   //   2 target exists (noClobber)
-  //   3 target or removeAfter changed since it was read (expect / expectOld mismatch)
+  //   3 target or removeAfter changed since it was read (expect / expectOld
+  //     mismatch), is open for writing elsewhere, or was replaced again right
+  //     after the write; the other program's version stays
   //   4 target written, removeAfter could not be removed and rollback failed
+  //   5 other programs saved the file during the write so two versions exist
+  //     (or one could not go back in place): the newest is at the path, the
+  //     other is kept beside it as .barcraft.*
+  //   6 atomic exchange unavailable; nothing written
   function writeFile(filePath, content, done, options) {
     var opts = options || {}
     var text = String(content === undefined || content === null ? "" : content)
@@ -179,6 +193,10 @@ Item {
         if (code === 0) {
           store.recordHash(filePath, text)
           if (opts.removeAfter && opts.removeAfter !== filePath) store.clearHash(opts.removeAfter)
+        } else if (code === 5) {
+          console.warn("Barcraft: other programs saved " + (opts.removeAfter ? opts.removeAfter + " or " : "") + filePath + " while Barcraft wrote it; the newest version is in place and the other is kept beside it as .barcraft.*")
+        } else if (code === 6) {
+          console.warn("Barcraft: did not write " + filePath + " because this system cannot swap files atomically (needs coreutils 9.5+ and a filesystem with rename-exchange)")
         } else if (code !== 3) {
           console.warn("Barcraft: could not write " + filePath + " (code " + code + ")")
         }
@@ -186,8 +204,10 @@ Item {
       })
   }
 
-  // Removes one or more regular non-symlink skin files inside allowedDirs and
-  // confirms they are gone before reporting success.
+  // Removes regular non-symlink skin files inside allowedDirs, each only while
+  // it is still the version Barcraft last scanned or wrote. Codes: 0 removed or
+  // already gone, 1 failed, 3 changed on disk since then (kept), 5 changed and
+  // kept beside it as .barcraft.*.
   function removeSkinFiles(paths, done) {
     var list = Array.isArray(paths) ? paths : [paths]
     var safe = []
@@ -200,10 +220,15 @@ Item {
       if (done) done(false, 1)
       return
     }
-    var argv = ["sh", "-c", OmarchyFiles.REMOVE_SKIN_FILES_SCRIPT, "sh"].concat(safe)
+    var argv = ["sh", "-c", OmarchyFiles.REMOVE_SKIN_FILES_SCRIPT, "sh"]
+    for (var a = 0; a < safe.length; a++) argv.push(safe[a], SkinParser.sanitizeMd5(hashForPath(safe[a])))
     runJob(argv, null, function(code) {
       if (code === 0) {
         for (var j = 0; j < safe.length; j++) store.clearHash(safe[j])
+      } else if (code === 3) {
+        console.warn("Barcraft: kept " + JSON.stringify(safe) + ": changed on disk since Barcraft last read it")
+      } else if (code === 5) {
+        console.warn("Barcraft: another program changed " + JSON.stringify(safe) + " while Barcraft removed it, and that version could not go back in place; it is kept beside it as .barcraft.*")
       } else {
         console.warn("Barcraft: could not remove skin file(s) " + JSON.stringify(safe) + " (code " + code + ")")
       }
@@ -211,9 +236,12 @@ Item {
     })
   }
 
-  // Removes a regular file only while it still has the MD5 Barcraft checked.
+  // Removes a regular file only while it still has the MD5 Barcraft checked
+  // and nothing has it open for writing. Codes: 0 removed, 3 missing or
+  // changed (left in place), 1 failed, 5 changed version kept beside it.
   function removeFileIfUnchanged(filePath, expect, done) {
     runJob(["sh", "-c", OmarchyFiles.REMOVE_IF_UNCHANGED_SCRIPT, "sh", String(filePath || ""), String(expect || "")], null, function(code) {
+      if (code === 5) console.warn("Barcraft: another program changed " + filePath + " while Barcraft removed it, and that version could not go back in place; it is kept beside it as .barcraft.*")
       if (done) done(code === 0, code)
     })
   }
@@ -297,7 +325,9 @@ Item {
 
   // Read-modify-write for a file other programs edit too. Reads it fresh,
   // lets `change(current, missing)` return the new text (or null to leave it),
-  // and writes only if nobody saved the file in between; retries up to 3x.
+  // and swaps it in atomically, checking the file the swap replaced. If
+  // another program saved in between, its version goes back and the edit is
+  // re-applied on top of it; up to 3 tries.
   function editSharedFile(filePath, change, done, attempt) {
     var tries = attempt || 0
     readTextFile(filePath, function(status, text) {

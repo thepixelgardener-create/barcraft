@@ -74,7 +74,7 @@ omarchy-shell barcraft doctor                          # health report
 ```bash
 node tests/barmodel.test.js                            # fullscreen input model and first-run Studio button placement
 node tests/skinparser.test.js                          # parser, diagnostics, TOML, shell.json state, menu block, icon tokens, blur sync
-node tests/skinstore.test.js                           # atomic file I/O, failed delete, external edits, rename rollback, slow-save guards
+node tests/skinstore.test.js                           # atomic file I/O, race-safe writes and removals, guarded deletes, rename rollback, slow-save guards
 ./scripts/qmllint.sh                                   # Qt 6 qmllint gate matching Omarchy's shell/.qmllint.ini
 QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input tests
 omarchy plugin validate .

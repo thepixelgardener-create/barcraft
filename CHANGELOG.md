@@ -5,6 +5,17 @@ All notable changes to Barcraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-04
+
+### Fixed
+
+- **Concurrent saves are never overwritten or deleted**: every hash-guarded write or removal used to check the file and then replace or remove it in a second step. That covered icon sizes in `~/.config/omarchy/shell.toml`, the Barcraft block in `omarchy-menu.jsonc`, saved skins, the post-update hook, the old file of a renamed skin, and rollbacks. Writes now swap the new file in with `mv --exchange` (renameat2 `RENAME_EXCHANGE`), and removals first rename the file aside. In both cases Barcraft checks the file it took out afterwards. If another program saved it in between, or still holds it open for writing (an in-place save in progress), it goes straight back, and `editSharedFile` re-applies Barcraft's change on top. A save that lands right after the swap is reported as a conflict instead of a failure. When several saves race one step, nothing is deleted: the newest version stays in place and the other is kept beside it as a hidden `.barcraft.*` file. That includes an editor that opened the file in the moment Barcraft's copy was there. Once a step touches the file, it ignores the watchdog's stop signal and finishes, so it never deletes the previous version halfway through. The open-file check matches inode numbers from `/proc/*/fdinfo` first, so it never stats files on other, possibly hung, network mounts. Without atomic exchange, nothing is written (new exit code 6). Reported in omacom/omarchy-plugin-marketplace#15654.
+
+### Changed
+
+- **Skin deletes only remove what Barcraft last read**: deleting a skin in Studio removes its file only while it is still the version Barcraft last scanned or saved. If it changed on disk, it is kept and Studio says "changed on disk. Delete canceled."; delete again once the list has refreshed. The cleanup of a skin's older copy in `bar-skins/` after a delete or rename follows the same rule, and Studio says when it kept one.
+- **Confirmed overwrites only replace the version you were warned about**: after "changed on disk. Press Save again to overwrite.", the second Save replaces only the version Barcraft read at that warning. An edit that lands after the warning stops the save again with the same notice.
+
 ## [0.9.0] - 2026-12-01
 
 ### Added

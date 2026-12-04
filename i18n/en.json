@@ -117,6 +117,8 @@
   "status.renamePartial": "Saved %1, but could not remove the old file",
   "status.deleted": "Deleted %1",
   "status.deleteFailed": "Could not delete %1",
+  "status.deleteChangedExternally": "%1 changed on disk. Delete canceled.",
+  "status.legacyCopyKept": "Kept the older copy of %1 in bar-skins/ because it changed on disk",
   "status.confirmDelete": "Press Delete again to remove %1",
   "status.imported": "Pasted %1. Save it to keep it.",
   "status.importedAdjusted": "Pasted %1",
