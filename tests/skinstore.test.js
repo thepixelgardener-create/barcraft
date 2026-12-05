@@ -2188,4 +2188,59 @@ test("cross-name rename keeps destination private (0600) until source permission
   }
 })
 
+test("cross-name rename never applies old file mode or ACL to a concurrent replacement at dest", () => {
+  const env = makeTempEnv()
+  const shim = fs.mkdtempSync(path.join(os.tmpdir(), "barcraft-ren-repl-"))
+  try {
+    const source = path.join(env.userDir, "old.toml")
+    const dest = path.join(env.userDir, "new.toml")
+    const replacement = path.join(env.root, "concurrent-replacement")
+    const realMv = spawnSync("sh", ["-c", "command -v mv"], { encoding: "utf8" }).stdout.trim()
+    fs.writeFileSync(source, "original\n", { encoding: "utf8", mode: 0o644 })
+    fs.chmodSync(source, 0o644)
+    const hasAcl = spawnSync("sh", ["-c", "command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1"]).status === 0
+    let aclApplied = false
+    if (hasAcl) {
+      aclApplied = spawnSync("setfacl", ["-m", "u:nobody:r--", source]).status === 0
+    }
+    fs.writeFileSync(replacement, "concurrent-save\n", { encoding: "utf8", mode: 0o600 })
+    fs.chmodSync(replacement, 0o600)
+
+    // Shim `mv` so that the exact moment `take` moves `source` aside (after
+    // `has "$dest" "$want"` already passed), a concurrent saver replaces `dest`
+    // with a private 0600 file.
+    const marker = path.join(shim, "did-replace")
+    fs.writeFileSync(path.join(shim, "mv"),
+      "#!/bin/sh\n" +
+      "\"" + realMv + "\" \"$@\"; rc=$?\n" +
+      "if [ \"$rc\" = 0 ] && [ ! -e \"" + marker + "\" ]; then\n" +
+      "  case \" $* \" in *\" " + source + " \"*)\n" +
+      "    : > \"" + marker + "\"\n" +
+      "    \"" + realMv + "\" -fT -- \"" + replacement + "\" \"" + dest + "\"\n" +
+      "  ;; esac\n" +
+      "fi\n" +
+      "exit $rc\n",
+      { mode: 0o755 })
+
+    const rc = runWriteFile(dest, "renamed\n", {
+      noClobber: true,
+      removeAfter: source,
+      expectOld: md5("original\n"),
+      env: Object.assign({}, process.env, { PATH: shim + ":" + process.env.PATH })
+    })
+    assert.strictEqual(rc, 0)
+    assert.strictEqual(fs.existsSync(marker), true, "race shim must have fired")
+    assert.strictEqual(fs.readFileSync(dest, "utf8"), "concurrent-save\n")
+    assert.strictEqual(fs.statSync(dest).mode & 0o777, 0o600, "replacement file must keep its own 0600 mode")
+    if (aclApplied) {
+      const destAcl = spawnSync("getfacl", ["--omit-header", "--numeric", dest], { encoding: "utf8" }).stdout
+      assert.strictEqual(/user:\d+:/.test(destAcl), false, "replacement file must not inherit old file's ACL")
+    }
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
+  } finally {
+    cleanupDir(env.root)
+    fs.rmSync(shim, { recursive: true, force: true })
+  }
+})
+
 console.log("SkinStore: " + passed + " tests passed")
