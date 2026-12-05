@@ -119,6 +119,11 @@ Item {
 
   // Studio messages: a translation key, its %1, and whether it's an error.
   signal notice(string key, string arg, bool isError)
+  // Arms a second-press Save confirmation pinned to the exact on-disk hash
+  // observed when the warning was shown.
+  signal saveOverwriteArmed(string rawName, string screenTarget, string expectedHash, string expectedDest)
+  property int _saveRequestSeq: 0
+  property var _latestSaveSeqByTarget: ({})
   // Emitted after a saved skin rename is confirmed on disk.
   signal skinRenamed(string oldId, string newId)
 
@@ -755,7 +760,8 @@ Item {
       }
       return
     }
-    var restore = (preBlurBackground === "none" || preBlurBackground === "opaque") ? preBlurBackground : "opaque"
+    if (preBlurBackground !== "none" && preBlurBackground !== "opaque") return
+    var restore = preBlurBackground
     preBlurBackground = ""
     persistDebounce.restart()
     runCommand(["omarchy-bar", "background", restore])
@@ -839,7 +845,7 @@ Item {
     userSkins = updated
   }
 
-  function saveUserSkin(rawName, forceOverwrite, screenName) {
+  function saveUserSkin(rawName, forceOverwrite, screenName, confirmedHash, confirmedDest) {
     var targetScreen = normalizeTarget(screenName)
     var sourceSkin = committedSkinFor(targetScreen)
     var cleanName = SkinParser.sanitizeLabel(rawName, 40)
@@ -850,11 +856,19 @@ Item {
     var inPlaceId = (baseId && !isSkinShared(baseId, targetScreen)) ? baseId : ""
     var target = SkinParser.resolveSaveTarget(cleanName, userSkins, inPlaceId, builtinIdTaken, !!forceOverwrite)
     if (target.needsConfirm) {
-      return { ok: false, needsConfirm: true, slug: target.slug, conflictName: target.conflictName }
+      var conflictExisting = findSkinById(target.slug)
+      var conflictDest = (conflictExisting && conflictExisting.path && SkinParser.isSafeSkinPath(conflictExisting.path, [userSkinsDir]))
+        ? conflictExisting.path : skinPath(target.slug)
+      var conflictHash = SkinParser.sanitizeMd5(store.hashForPath(conflictDest)) || "missing"
+      return { ok: false, needsConfirm: true, slug: target.slug, conflictName: target.conflictName, confirmHash: conflictHash, confirmDest: conflictDest }
     }
     var slug = target.slug
     var existing = target.overwrite ? findSkinById(slug) : null
     var dest = (existing && existing.path && SkinParser.isSafeSkinPath(existing.path, [userSkinsDir])) ? existing.path : skinPath(slug)
+    if (!SkinParser.isSafeSkinPath(dest, [userSkinsDir])) {
+      engine.notice("status.saveFailed", slug, true)
+      return { ok: false, needsConfirm: false, slug: slug, conflictName: "" }
+    }
     var toSave = SkinParser.normalizeSkin(sourceSkin, slug, "user")
     toSave.id = slug
     toSave.name = cleanName
@@ -871,26 +885,44 @@ Item {
       if (hasDraftFor(targetScreen)) {
         expectHash = _draftBaseHashFor(targetScreen)
         if (!expectHash) {
-          return { ok: false, needsConfirm: true, slug: target.slug, conflictName: cleanName }
+          return { ok: false, needsConfirm: true, slug: target.slug, conflictName: cleanName,
+                   confirmHash: SkinParser.sanitizeMd5(store.hashForPath(dest)) || "missing", confirmDest: dest }
         }
       } else {
         expectHash = SkinParser.sanitizeMd5(store.hashForPath(dest))
         if (!expectHash) {
-          return { ok: false, needsConfirm: true, slug: target.slug, conflictName: cleanName }
+          return { ok: false, needsConfirm: true, slug: target.slug, conflictName: cleanName,
+                   confirmHash: "missing", confirmDest: dest }
         }
       }
     } else if (target.overwrite) {
-      // A confirmed overwrite replaces the version the user was warned about,
-      // which is the one Barcraft last read. An edit made after that warning
-      // was never part of the choice, so it stops the save again.
-      expectHash = SkinParser.sanitizeMd5(store.hashForPath(dest)) || "missing"
+      // A confirmed overwrite replaces ONLY the exact destination and version
+      // the user was warned about, never whatever a later watcher scan read.
+      var pinned = (confirmedHash === "missing") ? "missing" : SkinParser.sanitizeMd5(confirmedHash)
+      var destMismatch = confirmedDest !== undefined && confirmedDest !== null && String(confirmedDest) !== "" && String(confirmedDest) !== dest
+      if (!pinned || destMismatch) {
+        return { ok: false, needsConfirm: true, slug: target.slug, conflictName: cleanName,
+                 confirmHash: SkinParser.sanitizeMd5(store.hashForPath(dest)) || "missing", confirmDest: dest }
+      }
+      expectHash = pinned
     }
+
+    engine._saveRequestSeq = (engine._saveRequestSeq || 0) + 1
+    var reqSeq = engine._saveRequestSeq
+    if (!engine._latestSaveSeqByTarget || typeof engine._latestSaveSeqByTarget !== "object") engine._latestSaveSeqByTarget = {}
+    engine._latestSaveSeqByTarget[targetScreen] = reqSeq
 
     store.writeFile(dest, SkinParser.serializeToml(toSave), function(ok, code) {
       if (!ok) {
         if (code === 3) {
           store.rescan()
-          engine.notice("status.saveChangedExternally", cleanName, true)
+          store.readFileHash(dest, function(diskHash) {
+            if (engine._latestSaveSeqByTarget && engine._latestSaveSeqByTarget[targetScreen] !== reqSeq) return
+            if (engine._tokenFor(targetScreen) !== capturedToken) return
+            var armedHash = (diskHash === "missing") ? "missing" : SkinParser.sanitizeMd5(diskHash)
+            if (armedHash) engine.saveOverwriteArmed(String(rawName || ""), targetScreen, armedHash, dest)
+            engine.notice("status.saveChangedExternally", cleanName, true)
+          })
         } else {
           if (code === 5) store.rescan()
           engine.notice(code === 2 ? "status.saveExists" : "status.saveFailed", slug, true)
@@ -954,6 +986,8 @@ Item {
       engine.notice("status.renameChangedExternally", skin.name, true)
       return ""
     }
+    var legacySibling = removeOld ? store.legacySiblingPath(removeOld) : ""
+    var legacySiblingHash = legacySibling ? SkinParser.sanitizeMd5(store.hashForPath(legacySibling)) : ""
 
     // Write and byte-verify the replacement file on disk and confirm oldPath
     // still matches its scanned hash before updating Studio state.
@@ -998,12 +1032,31 @@ Item {
       engine.persistState()
       engine.skinRenamed(id, slug)
       engine.notice("status.renamed", cleanName, false)
-      if (removeOld) store.removeLegacySibling(removeOld, function() { engine.notice("status.legacyCopyKept", skin.name, true) })
+      if (removeOld && legacySiblingHash) {
+        if (legacySiblingHash === oldHash) {
+          store.removeLegacySibling(removeOld, function() { engine.notice("status.legacyCopyKept", skin.name, true) }, legacySiblingHash)
+        } else {
+          engine.notice("status.legacyCopyKept", skin.name, true)
+        }
+      }
     }, { noClobber: !sameFile, expect: sameFile ? oldHash : "", removeAfter: removeOld, expectOld: removeOld ? oldHash : "" })
     return slug
   }
 
-  function deleteUserSkin(id) {
+  function deleteSnapshotFor(id) {
+    var victim = null
+    for (var i = 0; i < userSkins.length; i++) {
+      if (userSkins[i].id === id) victim = userSkins[i]
+    }
+    if (!victim) return null
+    var victimPath = victim.path || skinPath(id)
+    var hash = SkinParser.sanitizeMd5(store.hashForPath(victimPath))
+    var legacyPath = store.legacySiblingPath(victimPath)
+    var legacyHash = legacyPath ? SkinParser.sanitizeMd5(store.hashForPath(legacyPath)) : ""
+    return { id: id, path: victimPath, hash: hash, legacyPath: legacyPath, legacyHash: legacyHash }
+  }
+
+  function deleteUserSkin(id, snapshot) {
     var victim = null
     for (var i = 0; i < userSkins.length; i++) {
       if (userSkins[i].id === id) victim = userSkins[i]
@@ -1011,6 +1064,24 @@ Item {
     if (!victim) return
     clearPreview()
     var victimPath = victim.path || skinPath(id)
+    var victimHash = SkinParser.sanitizeMd5(store.hashForPath(victimPath))
+    var pinnedHashes = null
+    var pinnedLegacyHash = undefined
+    if (snapshot && typeof snapshot === "object") {
+      var snapHash = SkinParser.sanitizeMd5(snapshot.hash)
+      if (snapshot.id !== id || snapshot.path !== victimPath || !snapHash) {
+        store.rescan()
+        engine.notice("status.deleteChangedExternally", victim.name, true)
+        return
+      }
+      victimHash = snapHash
+      pinnedHashes = {}
+      pinnedHashes[victimPath] = snapHash
+      pinnedLegacyHash = snapshot.legacyPath ? SkinParser.sanitizeMd5(snapshot.legacyHash) : ""
+    } else {
+      var curLegacy = store.legacySiblingPath(victimPath)
+      pinnedLegacyHash = curLegacy ? SkinParser.sanitizeMd5(store.hashForPath(curLegacy)) : ""
+    }
 
     // Only remove from state and report success after confirmed file removal.
     store.removeSkinFiles([victimPath], function(ok, code) {
@@ -1041,8 +1112,14 @@ Item {
       engine.revision++
       engine.persistState()
       engine.notice("status.deleted", victim.name, false)
-      store.removeLegacySibling(victimPath, function() { engine.notice("status.legacyCopyKept", victim.name, true) })
-    })
+      if (pinnedLegacyHash) {
+        if (pinnedLegacyHash === victimHash) {
+          store.removeLegacySibling(victimPath, function() { engine.notice("status.legacyCopyKept", victim.name, true) }, pinnedLegacyHash)
+        } else {
+          engine.notice("status.legacyCopyKept", victim.name, true)
+        }
+      }
+    }, pinnedHashes)
   }
 
   // ---- Clipboard -----------------------------------------------------------
@@ -1073,10 +1150,16 @@ Item {
   }
 
   property string _pasteTarget: ""
+  property int _pasteToken: -1
 
   function importFromClipboard(screenName) {
     if (pasteProc.running) return
     _pasteTarget = normalizeTarget(screenName)
+    _pasteToken = _tokenFor(_pasteTarget)
+    _pasteText = ""
+    _pasteStreamDone = false
+    _pasteProcDone = false
+    _pasteExitCode = 0
     pasteProc.running = true
   }
 
@@ -1289,7 +1372,13 @@ Item {
   function applyConfigBlock() {
     var block = configBlock
     if (!block) return
-    var st = SkinParser.stateFromJson(block, function(id) { return engine.findSkinById(id) })
+    var st = null
+    try {
+      st = SkinParser.stateFromJson(block, function(id) { return engine.findSkinById(id) })
+    } catch (e) {
+      console.warn("Barcraft: ignoring malformed bar.barcraft config block: " + e)
+      return
+    }
     var json = JSON.stringify(SkinParser.stateToJson(
       st.activeSkinId, st.followTheme, st.draft, st.prefs, st.monitors, st.standard, st.monitorDrafts,
       {
@@ -1343,7 +1432,7 @@ Item {
         // Numbered backup instead of -n: a target left from an earlier move
         // must not make this one a silent no-op (the source would then be
         // migrated or recovered again on every reset).
-        engine.runCommand(["mv", "--backup=numbered", "--", move[0], move[1]])
+        engine.runCommand(["mv", "--backup=numbered", "-T", "--", move[0], move[1]])
         return
       }
       if (engine._legacyArchiveTries < 6) {
@@ -1441,7 +1530,13 @@ Item {
   property var _commandQueue: []
 
   function runCommand(argv) {
-    var next = _commandQueue.concat([argv])
+    var next = _commandQueue.slice()
+    // Coalesce identical consecutive commands so bursts don't evict earlier ones.
+    if (next.length > 0 && JSON.stringify(next[next.length - 1]) === JSON.stringify(argv)) {
+      if (!commandProc.running) _nextCommand()
+      return
+    }
+    next.push(argv)
     if (next.length > 32) next = next.slice(next.length - 32)
     _commandQueue = next
     if (!commandProc.running) _nextCommand()
@@ -1630,37 +1725,113 @@ Item {
   // A paste into a Studio field (LineField asks rather than reading the
   // clipboard itself): one line of text, bounded in both bytes and time.
   property var _fieldPaste: null
+  property string _fieldPasteText: ""
+  property bool _fieldPasteStreamDone: false
+  property bool _fieldPasteProcDone: false
+  property int _fieldPasteExitCode: 0
 
   function pasteInto(field) {
     if (!field || !field.takesPaste || field.readOnly || fieldPasteProc.running) return
     _fieldPaste = { field: field, value: field.text, from: field.selectionStart, to: field.selectionEnd }
+    _fieldPasteText = ""
+    _fieldPasteStreamDone = false
+    _fieldPasteProcDone = false
+    _fieldPasteExitCode = 0
     fieldPasteProc.running = true
+  }
+
+  function _finishFieldPaste() {
+    if (!_fieldPasteStreamDone || !_fieldPasteProcDone) return
+    var request = _fieldPaste
+    var text = _fieldPasteText
+    var code = _fieldPasteExitCode
+    _fieldPaste = null
+    _fieldPasteText = ""
+    _fieldPasteStreamDone = false
+    _fieldPasteProcDone = false
+    _fieldPasteExitCode = 0
+    if (code !== 0) return
+    var field = request ? request.field : null
+    if (!field || !field.activeFocus || field.text !== request.value
+        || field.selectionStart !== request.from || field.selectionEnd !== request.to) return
+    field.insertPastedText(text)
   }
 
   Process {
     id: fieldPasteProc
-    command: ["sh", "-c", "timeout -k 1 2 wl-paste --no-newline --type text 2>/dev/null | head -c 256"]
+    command: ["bash", "-c",
+      "t=$(mktemp) || exit 1; trap 'rm -f -- \"$t\"' EXIT; " +
+      "timeout -k 1 2 wl-paste --no-newline --type text 2>/dev/null | head -c 256 > \"$t\"; " +
+      "ps=(\"${PIPESTATUS[@]}\"); " +
+      "[ \"${ps[1]}\" -eq 0 ] || exit 1; " +
+      "if [ \"$(wc -c < \"$t\")\" -lt 256 ] && [ \"${ps[0]}\" -ne 0 ]; then exit 4; fi; " +
+      "cat -- \"$t\""]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: {
-        var request = engine._fieldPaste
-        engine._fieldPaste = null
-        var field = request ? request.field : null
-        if (!field || !field.activeFocus || field.text !== request.value
-            || field.selectionStart !== request.from || field.selectionEnd !== request.to) return
-        field.insertPastedText(text)
+        engine._fieldPasteText = text
+        engine._fieldPasteStreamDone = true
+        engine._finishFieldPaste()
       }
+    }
+    onExited: function(code) {
+      engine._fieldPasteExitCode = code
+      engine._fieldPasteProcDone = true
+      engine._finishFieldPaste()
     }
   }
 
-  // Clipboard text, bounded in time (with SIGKILL fallback) and cut off just
-  // past the 32 KiB a skin may be.
+  // Clipboard text, bounded in time (with SIGKILL fallback) and checked in
+  // exact UTF-8 bytes so multi-byte pastes cannot be silently truncated.
+  property string _pasteText: ""
+  property bool _pasteStreamDone: false
+  property bool _pasteProcDone: false
+  property int _pasteExitCode: 0
+
+  function _finishPaste() {
+    if (!_pasteStreamDone || !_pasteProcDone) return
+    var code = _pasteExitCode
+    var text = _pasteText
+    var target = _pasteTarget
+    var token = _pasteToken
+    _pasteText = ""
+    _pasteStreamDone = false
+    _pasteProcDone = false
+    _pasteExitCode = 0
+    if (token !== _tokenFor(target)) return
+    if (code === 3) {
+      notice("status.importTooLarge", "", true)
+      return
+    }
+    if (code !== 0) {
+      notice("status.importFailed", "", true)
+      return
+    }
+    importText(text, target)
+  }
+
   Process {
     id: pasteProc
-    command: ["sh", "-c", "timeout -k 1 2 wl-paste --no-newline --type text 2>/dev/null | head -c 32769"]
+    command: ["bash", "-c",
+      "t=$(mktemp) || exit 1; trap 'rm -f -- \"$t\"' EXIT; " +
+      "timeout -k 1 2 wl-paste --no-newline --type text 2>/dev/null | head -c 32769 > \"$t\"; " +
+      "ps=(\"${PIPESTATUS[@]}\"); " +
+      "[ \"${ps[1]}\" -eq 0 ] || exit 1; " +
+      "if [ \"$(wc -c < \"$t\")\" -gt 32768 ]; then exit 3; fi; " +
+      "[ \"${ps[0]}\" -eq 0 ] || exit 4; " +
+      "cat -- \"$t\""]
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: engine.importText(text, engine._pasteTarget)
+      onStreamFinished: {
+        engine._pasteText = text
+        engine._pasteStreamDone = true
+        engine._finishPaste()
+      }
+    }
+    onExited: function(code) {
+      engine._pasteExitCode = code
+      engine._pasteProcDone = true
+      engine._finishPaste()
     }
   }
 

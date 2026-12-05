@@ -17,7 +17,7 @@ var RESERVED_SKIN_IDS = ["standard", "draft", "theme", "theme-skin"]
 var SKIN_FORMAT_VERSION = 1
 
 function sanitizeMd5(raw) {
-  var s = String(raw || "").trim().toLowerCase()
+  var s = typeof raw === "string" ? raw.trim().toLowerCase() : ""
   return /^[0-9a-f]{32}$/.test(s) ? s : ""
 }
 
@@ -149,7 +149,7 @@ function resolveSaveTarget(cleanName, userSkins, activeSkinId, builtinTakenFn, f
 }
 
 function normalizeHex(raw) {
-  var s = String(raw || "").trim()
+  var s = safeScalar(raw).trim()
   if (/^#[0-9a-fA-F]{6}$/.test(s)) return s.toLowerCase()
   return ""
 }
@@ -157,7 +157,7 @@ function normalizeHex(raw) {
 // A color is either a fixed "#rrggbb" or a live reference to the active
 // theme's palette ("theme.blue"), which follows theme switches.
 function normalizeColorRef(raw) {
-  var s = String(raw || "").trim().toLowerCase()
+  var s = safeScalar(raw).trim().toLowerCase()
   if (/^#[0-9a-f]{6}$/.test(s)) return s
   if (hasOwn(COLOR_REF_ALIASES, s)) return COLOR_REF_ALIASES[s]
   if (/^theme\.[a-z][a-z0-9_]{0,31}$/.test(s)) return s
@@ -165,7 +165,7 @@ function normalizeColorRef(raw) {
 }
 
 function normalizeBackground(raw) {
-  var s = String(raw || "").trim().toLowerCase()
+  var s = safeScalar(raw).trim().toLowerCase()
   if (s === "bar.background") return "bar.background"
   var ref = normalizeColorRef(s)
   return ref || "bar.background"
@@ -331,31 +331,40 @@ function standardSkin() {
 
 function clamp(val, min, max, fallback) {
   if (val === undefined || val === null || val === "") return fallback
+  if (typeof val !== "number" && typeof val !== "string") return fallback
   var n = Number(val)
   if (!isFinite(n)) return fallback
   return Math.max(min, Math.min(max, n))
 }
 
+function safeScalar(raw) {
+  if (typeof raw === "string") return raw
+  if (typeof raw === "number" || typeof raw === "boolean") return String(raw)
+  return ""
+}
+
 function parseBool(raw, fallback) {
   if (typeof raw === "boolean") return raw
-  var s = String(raw === undefined || raw === null ? "" : raw).trim().toLowerCase()
+  var s = safeScalar(raw).trim().toLowerCase()
   if (s === "true" || s === "1" || s === "yes") return true
   if (s === "false" || s === "0" || s === "no") return false
   return fallback
 }
 
 function oneOf(raw, list, fallback) {
-  var s = String(raw === undefined || raw === null ? "" : raw).trim().toLowerCase()
+  var s = safeScalar(raw).trim().toLowerCase()
   return list.indexOf(s) === -1 ? fallback : s
 }
 
 function slugify(text) {
   // Bounded input and a linear trim: /^-+|-+$/ backtracks quadratically on a
   // long run of dashes, and ids come from untrusted skin files and pastes.
-  var s = String(text || "").slice(0, 256).trim().toLowerCase()
+  // Also trim leading underscores so every generated slug satisfies
+  // isSafeSkinPath's /^[a-z0-9][a-z0-9_-]{0,63}\.toml$/i grammar.
+  var s = safeScalar(text).slice(0, 256).trim().toLowerCase()
     .replace(/[^a-z0-9_-]+/g, "-")
   var a = 0, b = s.length
-  while (a < b && s.charCodeAt(a) === 45) a++
+  while (a < b && (s.charCodeAt(a) === 45 || s.charCodeAt(a) === 95)) a++
   while (b > a && s.charCodeAt(b - 1) === 45) b--
   return s.slice(a, b).slice(0, 40) || "custom-skin"
 }
@@ -366,7 +375,7 @@ function canonicalSkinId(id) {
 }
 
 function sanitizeLabel(text, maxLen) {
-  var s = String(text || "")
+  var s = safeScalar(text)
     .replace(/[\r\n\t\u2028\u2029]+/g, " ")
     .replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
     .trim()
@@ -378,7 +387,7 @@ function round2(n) {
 }
 
 function isAuto(raw) {
-  return String(raw === undefined || raw === null ? "" : raw).trim().toLowerCase() === "auto"
+  return safeScalar(raw).trim().toLowerCase() === "auto"
 }
 
 // A number in range, or "auto" (follow Omarchy). A missing value falls back,
@@ -394,23 +403,23 @@ function normalizeSkin(raw, fallbackId, source) {
   var base = defaultSkin()
   var obj = raw && typeof raw === "object" ? raw : {}
 
-  var rawMode = String(obj.mode || base.mode).trim().toLowerCase()
+  var rawMode = (safeScalar(obj.mode) || base.mode).trim().toLowerCase()
   var mode = rawMode === "stealth" ? "floating" : rawMode
   if (VALID_MODES.indexOf(mode) === -1) mode = base.mode
 
-  var art = String(obj.art || base.art).trim().toLowerCase()
+  var art = (safeScalar(obj.art) || base.art).trim().toLowerCase()
   art = hasOwn(ART_ALIASES, art) ? ART_ALIASES[art] : art
   if (VALID_ARTS.indexOf(art) === -1) art = "none"
 
-  var border = String(obj.border || base.border).trim().toLowerCase()
+  var border = (safeScalar(obj.border) || base.border).trim().toLowerCase()
   if (border === "hyprland.active-border" || border === "hyprland.active-border-foreground") border = "hyprland"
   if (VALID_BORDERS.indexOf(border) === -1) border = base.border
 
-  var visibility = oneOf(obj.visibility || (rawMode === "stealth" ? "autohide" : base.visibility), VALID_VISIBILITY, base.visibility)
+  var visibility = oneOf(safeScalar(obj.visibility) || (rawMode === "stealth" ? "autohide" : base.visibility), VALID_VISIBILITY, base.visibility)
 
-  var id = slugify(obj.id || fallbackId || "custom")
-  var name = sanitizeLabel(obj.name || id, 40)
-  var description = sanitizeLabel(obj.description || "", 120)
+  var id = slugify(safeScalar(obj.id) || fallbackId || "custom")
+  var name = sanitizeLabel(safeScalar(obj.name) || id, 40)
+  var description = sanitizeLabel(obj.description, 120)
   var contrast = round2(clamp(obj.contrast, 0.5, 1.5, base.contrast))
   // Skins from before the split had one Contrast for text and surface alike.
   var tone = obj.surfaceTone !== undefined && obj.surfaceTone !== null && obj.surfaceTone !== "" ? obj.surfaceTone : contrast
@@ -474,14 +483,16 @@ function parseTomlString(rest) {
     var ch = rest.charAt(i)
     if (ch === "\\") {
       var nx = rest.charAt(i + 1)
-      if (nx === "n") out += "\n"
+      if (nx === "b") out += "\b"
+      else if (nx === "f") out += "\f"
+      else if (nx === "n") out += "\n"
       else if (nx === "t") out += "\t"
       else if (nx === "r") out += "\r"
       else if (nx === "\"" || nx === "\\") out += nx
       else if (nx === "u" && /^[0-9a-fA-F]{4}$/.test(rest.substr(i + 2, 4))) {
         out += String.fromCharCode(parseInt(rest.substr(i + 2, 4), 16))
         i += 4
-      } else out += nx
+      } else return null
       i += 2
       continue
     }
@@ -1136,7 +1147,9 @@ function parseSkinLibraryDetailed(rows, allowedDirs, builtinList) {
     if (!row || typeof row !== "object") continue
     var file = String(row.path || "")
     if (!isSafeSkinPath(file, allowedDirs)) continue
-    var fileSlug = slugify(file.replace(/^.*\//, "").replace(/\.toml$/, ""))
+    var slash = file.lastIndexOf("/")
+    var baseName = slash >= 0 ? file.slice(slash + 1) : file
+    var fileSlug = slugify(baseName.replace(/\.toml$/i, ""))
     if (hasOwn(seenFileSlugs, fileSlug)) continue
     var extracted = extractSkinKvMapWithLines(row.text)
     if (!extracted) {
@@ -1505,11 +1518,11 @@ function parseThemeColorsToml(text) {
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i].trim()
     if (!line || line.charAt(0) === "#" || line.charAt(0) === "[") continue
-    var m = line.match(/^([A-Za-z0-9_-]+)\s*=\s*["'](#?[0-9a-fA-F]{6})["']/)
+    var m = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(["'])(#?[0-9a-fA-F]{6})\2(?:\s*(?:#.*)?)?$/)
     if (!m) continue
     var key = m[1].toLowerCase()
     if (isUnsafeKey(key)) continue
-    var hex = m[2].charAt(0) === "#" ? m[2].toLowerCase() : ("#" + m[2].toLowerCase())
+    var hex = m[3].charAt(0) === "#" ? m[3].toLowerCase() : ("#" + m[3].toLowerCase())
     map[key] = hex
   }
 
@@ -1538,11 +1551,11 @@ function themeColorMap(text) {
   var map = Object.create(null)
   var lines = String(text || "").split("\n")
   for (var i = 0; i < lines.length; i++) {
-    var m = lines[i].trim().match(/^([A-Za-z0-9_-]+)\s*=\s*["'](#?[0-9a-fA-F]{6})["']/)
+    var m = lines[i].trim().match(/^([A-Za-z0-9_-]+)\s*=\s*(["'])(#?[0-9a-fA-F]{6})\2(?:\s*(?:#.*)?)?$/)
     if (!m) continue
     var key = m[1].toLowerCase()
     if (isUnsafeKey(key)) continue
-    map[key] = (m[2].charAt(0) === "#" ? m[2] : "#" + m[2]).toLowerCase()
+    map[key] = (m[3].charAt(0) === "#" ? m[3] : "#" + m[3]).toLowerCase()
   }
   return map
 }
@@ -1641,7 +1654,7 @@ function stateToJson(activeSkinId, followTheme, draft, prefs, monitors, standard
 function parseDraftObject(rawDraft, fallbackId, lookup) {
   if (!rawDraft || typeof rawDraft !== "object" || Array.isArray(rawDraft)) return null
   var base = null
-  if (rawDraft.preset !== undefined && typeof lookup === "function") base = lookup(String(rawDraft.preset))
+  if (typeof rawDraft.preset === "string" && rawDraft.preset && typeof lookup === "function") base = lookup(rawDraft.preset)
   var merged = base ? copySkin(base) : {}
   for (var k in rawDraft) {
     if (hasOwn(rawDraft, k) && !isUnsafeKey(k)) merged[k] = rawDraft[k]
@@ -1652,11 +1665,11 @@ function parseDraftObject(rawDraft, fallbackId, lookup) {
 function stateFromJson(obj, lookup) {
   var o = obj && typeof obj === "object" && !Array.isArray(obj) ? obj : {}
   var state = {
-    activeSkinId: o.skin !== undefined ? slugify(o.skin) : "floating",
+    activeSkinId: typeof o.skin === "string" ? slugify(o.skin) : "floating",
     followTheme: parseBool(o.followTheme, true),
     standard: parseBool(o.standard, false),
     studioButtonPlaced: parseBool(o.studioButtonPlaced, false),
-    preBlurBackground: sanitizeBarBackground(o.preBlurBackground),
+    preBlurBackground: typeof o.preBlurBackground === "string" ? sanitizeBarBackground(o.preBlurBackground) : "",
     prefs: normalizePrefs(o),
     monitors: {},
     draft: null,
@@ -1666,23 +1679,25 @@ function stateFromJson(obj, lookup) {
   }
   var mons = o.monitors && typeof o.monitors === "object" && !Array.isArray(o.monitors) ? o.monitors : {}
   for (var screen in mons) {
+    if (!hasOwn(mons, screen)) continue
     var name = sanitizeScreenName(screen)
-    var id = String(mons[screen] || "").trim()
+    var id = typeof mons[screen] === "string" ? mons[screen].trim() : ""
     if (!name || !id) continue
     state.monitors[name] = id === "theme" ? "theme" : slugify(id)
   }
   state.draft = parseDraftObject(o.draft, state.activeSkinId, lookup)
-  if (state.draft) state.draftBaseHash = sanitizeMd5(o.draftBaseHash)
+  if (state.draft && typeof o.draftBaseHash === "string") state.draftBaseHash = sanitizeMd5(o.draftBaseHash)
   var mDrafts = o.monitorDrafts && typeof o.monitorDrafts === "object" && !Array.isArray(o.monitorDrafts) ? o.monitorDrafts : {}
   var mHashes = o.monitorDraftBaseHashes && typeof o.monitorDraftBaseHashes === "object" && !Array.isArray(o.monitorDraftBaseHashes) ? o.monitorDraftBaseHashes : {}
   for (var dScreen in mDrafts) {
+    if (!hasOwn(mDrafts, dScreen)) continue
     var dName = sanitizeScreenName(dScreen)
     if (!dName) continue
     var fallback = state.monitors[dName] || state.activeSkinId
     var parsedDraft = parseDraftObject(mDrafts[dScreen], fallback, lookup)
     if (parsedDraft) {
       state.monitorDrafts[dName] = parsedDraft
-      var dh = sanitizeMd5(mHashes[dScreen])
+      var dh = typeof mHashes[dScreen] === "string" ? sanitizeMd5(mHashes[dScreen]) : ""
       if (dh) state.monitorDraftBaseHashes[dName] = dh
     }
   }

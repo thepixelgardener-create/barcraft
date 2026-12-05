@@ -3902,10 +3902,11 @@ Item {
 
     function update(raw) {
       var data = Util.parseModuleJson(raw)
+      if (!data || typeof data !== "object" || Array.isArray(data)) data = {}
       var klass = data.class || data.alt || ""
 
-      outputText = data.text || String(raw || "").trim()
-      outputTooltip = data.tooltip || String(setting("tooltip", ""))
+      outputText = typeof data.text === "string" && data.text ? data.text : String(raw || "").trim()
+      outputTooltip = typeof data.tooltip === "string" && data.tooltip ? data.tooltip : String(setting("tooltip", ""))
       outputActive = klass === "active" || (Array.isArray(klass) && klass.indexOf("active") !== -1)
     }
 
@@ -3940,7 +3941,10 @@ Item {
     }
 
     Timer {
-      interval: Math.max(1, Number(customRoot.setting("interval", 5))) * 1000
+      interval: {
+        var secs = Number(customRoot.setting("interval", 5))
+        return Math.max(1, isFinite(secs) ? secs : 5) * 1000
+      }
       running: String(customRoot.setting("exec", "")) !== ""
       repeat: true
       triggeredOnStart: true

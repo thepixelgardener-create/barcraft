@@ -954,6 +954,8 @@ test("StudioContent resets screenTarget when edited monitor disconnects without 
     screenTarget: "DP-2",
     screenNames: ["eDP-1", "DP-2"],
     confirmOverwriteName: "My Skin",
+    confirmOverwriteTarget: "DP-2",
+    confirmOverwriteHash: "0123456789abcdef0123456789abcdef",
     pendingPreview: "islands",
     previewTimer: { stop: () => { timerStopped++ } },
     engine: {
@@ -974,6 +976,8 @@ test("StudioContent resets screenTarget when edited monitor disconnects without 
   ctx.resetDisconnectedTarget()
   assert.strictEqual(ctx.screenTarget, "")
   assert.strictEqual(ctx.confirmOverwriteName, "")
+  assert.strictEqual(ctx.confirmOverwriteTarget, "")
+  assert.strictEqual(ctx.confirmOverwriteHash, "")
   assert.strictEqual(ctx.pendingPreview, "")
   assert.strictEqual(previewCleared, 1)
   assert.strictEqual(timerStopped, 1)
@@ -1035,19 +1039,19 @@ test("files on disk: a name-only skin still loads, newer-format skips reach diag
   assert.ok(diag && diag.adjustments.some(a => /skipped: glow/.test(a.message)))
 })
 
-test("StudioContent only honours an overwrite confirmation on the target it was armed for", () => {
+test("StudioContent only honours an overwrite confirmation on the target and hash it was armed for", () => {
   const fs = require("fs")
   const vm = require("vm")
   const qml = fs.readFileSync(path.join(__dirname, "..", "StudioContent.qml"), "utf8")
   const m = qml.match(/^  (function saveSkin\(\) \{[\s\S]*?^  \})/m)
   assert.ok(m, "missing saveSkin in StudioContent.qml")
   const calls = []
+  const armedHash = "0123456789abcdef0123456789abcdef"
   const ctx = vm.createContext({
     screenTarget: "",
     confirmOverwriteName: "Neon",
     confirmOverwriteTarget: "DP-2",
-    lastSaveName: "",
-    lastSaveTarget: "",
+    confirmOverwriteHash: armedHash,
     nameField: { text: "Neon" },
     overwriteTimer: { restart() {}, stop() {} },
     showStatus() {},
@@ -1055,17 +1059,19 @@ test("StudioContent only honours an overwrite confirmation on the target it was 
     tr: k => k,
     engine: {
       committedSkinFor: () => ({ name: "Neon" }),
-      saveUserSkin: (name, force, target) => { calls.push({ name, force, target }); return { ok: true } }
+      saveUserSkin: (name, force, target, hash) => { calls.push({ name, force, target, hash }); return { ok: true } }
     }
   })
   vm.runInContext(m[1], ctx)
   ctx.saveSkin()
-  assert.deepStrictEqual(calls[0], { name: "Neon", force: false, target: "" })
+  assert.deepStrictEqual(calls[0], { name: "Neon", force: false, target: "", hash: "" })
   ctx.screenTarget = "DP-2"
   ctx.confirmOverwriteName = "Neon"
   ctx.confirmOverwriteTarget = "DP-2"
+  ctx.confirmOverwriteHash = armedHash
   ctx.saveSkin()
-  assert.deepStrictEqual(calls[1], { name: "Neon", force: true, target: "DP-2" })
+  assert.deepStrictEqual(calls[1], { name: "Neon", force: true, target: "DP-2", hash: armedHash })
+  assert.strictEqual(ctx.confirmOverwriteHash, "")
 })
 
 test("pinnedScanSlugs collects active, monitor, draft, renamed-reserved, and recent slugs safely", () => {
@@ -1398,6 +1404,136 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
   ctx.barConfig = { background: "glassy" }
   ctx.syncBlur()
   assert.strictEqual(calls.length, before)
+
+  // 6. Independently enabled global Glassy (preBlurBackground === "") stays glassy
+  // when switching from a blur skin to a non-blur skin (never replaced with opaque).
+  ctx.standard = false
+  ctx.barConfig = { background: "glassy" }
+  ctx.barGlassy = true
+  ctx.preBlurBackground = ""
+  ctx.committedBlur = true
+  ctx.syncBlur()
+  assert.strictEqual(ctx.preBlurBackground, "")
+  assert.strictEqual(calls.length, before)
+  ctx.committedBlur = false
+  ctx.syncBlur()
+  assert.strictEqual(ctx.preBlurBackground, "")
+  assert.strictEqual(calls.length, before)
+})
+
+test("slugify and library scan: leading underscore, .TOML case, and newline parent dirs", () => {
+  assert.strictEqual(P.slugify("_Pastel"), "pastel")
+  assert.strictEqual(P.slugify("___"), "custom-skin")
+  assert.strictEqual(P.isSafeSkinPath("/skins/" + P.slugify("_Pastel") + ".toml", ["/skins"]), true)
+
+  const nlDir = "/tmp/parent\nline/skins"
+  const body = "[bar-skin]\nname = \"Case Test\"\nheight = 36\n"
+  const lib = P.parseSkinLibraryDetailed([
+    { path: nlDir + "/CaseOne.TOML", text: body },
+    { path: nlDir + "/CaseTwo.toml", text: body }
+  ], [nlDir], [])
+  assert.deepStrictEqual(lib.skins.map(s => s.id), ["caseone", "casetwo"])
+})
+
+test("parser strictness: rejects invalid TOML escapes and mismatched theme color quotes", () => {
+  const badEsc = P.inspectToml("[bar-skin]\nname = \"bad\\qescape\"\nheight = 34\n", "bad", "user")
+  assert.ok(badEsc.errors.length > 0, "unsupported escape should report a syntax error")
+
+  const themeRaw = "background = \"#112233'\nforeground = \"#aabbcc\" trailing\naccent = \"#123456\" # ok\n"
+  const palette = P.parseThemeColorsToml(themeRaw)
+  const map = P.themeColorMap(themeRaw)
+  assert.strictEqual(palette.length, 1)
+  assert.strictEqual(palette[0].key, "accent")
+  assert.strictEqual(map.background, undefined)
+  assert.strictEqual(map.foreground, undefined)
+  assert.strictEqual(map.accent, "#123456")
+})
+
+test("wrong-shaped JSON objects do not throw in stateFromJson or parseRemoteManifestVersion", () => {
+  const poisoned = Object.create(null)
+  poisoned.toString = null
+  const st = P.stateFromJson({
+    skin: poisoned,
+    preBlurBackground: poisoned,
+    monitors: { "DP-1": poisoned },
+    draft: { preset: poisoned, height: 36 },
+    draftBaseHash: poisoned,
+    monitorDrafts: { "DP-1": { height: 34 } },
+    monitorDraftBaseHashes: { "DP-1": poisoned }
+  })
+  assert.strictEqual(st.activeSkinId, "floating")
+  assert.strictEqual(st.preBlurBackground, "")
+  assert.deepStrictEqual(st.monitors, {})
+  assert.strictEqual(st.draftBaseHash, "")
+
+  assert.strictEqual(P.parseRemoteManifestVersion(JSON.stringify({ id: { bad: 1 }, version: "1.0.0" })), "")
+  assert.strictEqual(P.parseRemoteManifestVersion(JSON.stringify({ id: "thepixelgardener.barcraft", version: { bad: 1 } })), "")
+  assert.strictEqual(P.parseRemoteManifestVersion("null"), "")
+})
+
+test("applyMenuBlock ignores fence markers inside JSONC block comments", () => {
+  const input = "{\n  /*\n  // barcraft:begin\n  keep-me-inside-comment\n  // barcraft:end\n  */\n  \"A\": \"b\"\n}\n"
+  const out = P.applyMenuBlock(input, [["Barcraft", "cmd"]])
+  assert.ok(out.indexOf("keep-me-inside-comment") !== -1, "content inside block comment must be preserved")
+  assert.ok(out.indexOf("\"Barcraft\": \"cmd\"") !== -1, "real menu block should still be appended")
+})
+
+test("updateHookScript is self-contained data-only and never executes checkout scripts", () => {
+  const crypto = require("crypto")
+  const md5 = s => crypto.createHash("md5").update(String(s), "utf8").digest("hex")
+  const hook = P.updateHookScript("/home/user/.config/omarchy/plugins/barcraft", "Omarchy updated its bar.", md5)
+  assert.strictEqual(hook.indexOf("sync-upstream.sh"), -1, "hook must not execute checkout scripts")
+  assert.ok(hook.indexOf("cmp -s --") !== -1, "hook must compare upstream base files as data")
+  assert.strictEqual(P.isPristineUpdateHook(hook, md5, []), true)
+  const legacy = P.legacyUpdateHookScripts("/home/user/.config/omarchy/plugins/barcraft")
+  assert.ok(legacy.some(s => s.indexOf("sync-upstream.sh") !== -1), "legacy hooks remain recognized for upgrade")
+})
+
+test("applyBarIconOverrides preserves user comments mentioning barcraft, multiline strings, and quoted keys", () => {
+  const src = [
+    "[theme]",
+    "note = \"\"\"",
+    "[bar] # barcraft",
+    "icon-size = 12 # barcraft",
+    "\"\"\"",
+    "",
+    "[bar]",
+    "icon-size = 14 # barcraft note from user",
+    "\"icon-slot\" = 30",
+    ""
+  ].join("\n")
+  const scaled = P.applyBarIconOverrides(src, 1.25)
+  assert.ok(scaled.indexOf("icon-size = 14 # barcraft note from user") !== -1, "user line with barcraft comment must stay")
+  assert.ok(scaled.indexOf("\"icon-slot\" = 30") !== -1, "quoted user key must stay")
+  assert.strictEqual((scaled.match(/^icon-size\s*=/gm) || []).length, 2, "must not duplicate user icon-size (1 in multiline + 1 user)")
+  assert.strictEqual((scaled.match(/^icon-slot\s*=/gm) || []).length, 0, "must not duplicate quoted user icon-slot")
+  assert.strictEqual(P.applyBarIconOverrides(scaled, 1.0), src, "resetting to 1.0 must restore original file verbatim")
+})
+
+test("applyBarIconOverrides handles quoted TOML table headers without duplicating [bar] or touching other tables", () => {
+  const quotedBar = "[\"bar\"]\nother = 1\n"
+  const scaledBar = P.applyBarIconOverrides(quotedBar, 1.25)
+  assert.strictEqual((scaledBar.match(/^\s*\[.*bar.*\]/gm) || []).length, 1, "must not duplicate [\"bar\"]")
+  assert.strictEqual(P.applyBarIconOverrides(scaledBar, 1.0), quotedBar)
+
+  const quotedOther = "[bar]\nicon-size = 12 # barcraft\n\n[\"other\"]\nicon-size = 18 # barcraft\n"
+  const resetOther = P.applyBarIconOverrides(quotedOther, 1.0)
+  assert.ok(resetOther.indexOf("[\"other\"]\nicon-size = 18 # barcraft") !== -1, "quoted non-bar table must be untouched")
+})
+
+test("stateFromJson survives non-primitive objects in draft and preference fields", () => {
+  const obj = Object.create(null)
+  const st = P.stateFromJson({
+    autohideDelay: obj,
+    autohideWhen: obj,
+    draft: {
+      id: obj, name: obj, description: obj,
+      mode: obj, art: obj, border: obj, visibility: obj,
+      height: obj, contrast: obj, background: obj, customBackground: obj
+    }
+  })
+  assert.ok(st.draft && st.draft.mode === "floating")
+  assert.strictEqual(st.prefs.autohideWhen, "always")
 })
 
 console.log("SkinParser: " + passed + " tests passed")

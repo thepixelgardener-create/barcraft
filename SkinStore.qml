@@ -97,14 +97,17 @@ Item {
   // copy the scan read is touched (the scan skips symlinks, so those never
   // come back), and only while it is still what the scan read; otherwise it
   // stays and `onKept` is called.
-  function removeLegacySibling(filePath, onKept) {
+  function removeLegacySibling(filePath, onKept, expectedHash) {
     var sibling = legacySiblingPath(filePath)
-    if (!sibling || !hashForPath(sibling)) return
+    var hasPinned = expectedHash !== undefined
+    var hash = hasPinned ? SkinParser.sanitizeMd5(expectedHash) : hashForPath(sibling)
+    if (!sibling || !hash) return
+    var pinnedMap = hasPinned ? (function() { var m = {}; m[sibling] = hash; return m })() : null
     removeSkinFiles([sibling], function(ok, code) {
       if (ok) return
       store.rescan()
       if ((code === 3 || code === 5) && onKept) onKept()
-    })
+    }, pinnedMap)
   }
 
   // ---- Verified subprocess jobs --------------------------------------------
@@ -197,6 +200,10 @@ Item {
           console.warn("Barcraft: other programs saved " + (opts.removeAfter ? opts.removeAfter + " or " : "") + filePath + " while Barcraft wrote it; the newest version is in place and the other is kept beside it as .barcraft.*")
         } else if (code === 6) {
           console.warn("Barcraft: did not write " + filePath + " because this system cannot swap files atomically (needs coreutils 9.5+ and a filesystem with rename-exchange)")
+        } else if (code === -1) {
+          // Watchdog fired: the swap may still finish on disk, so rescan to reconcile.
+          store.rescan()
+          console.warn("Barcraft: write timed out for " + filePath + "; rescanning to reconcile disk state")
         } else if (code !== 3) {
           console.warn("Barcraft: could not write " + filePath + " (code " + code + ")")
         }
@@ -208,7 +215,7 @@ Item {
   // it is still the version Barcraft last scanned or wrote. Codes: 0 removed or
   // already gone, 1 failed, 3 changed on disk since then (kept), 5 changed and
   // kept beside it as .barcraft.*.
-  function removeSkinFiles(paths, done) {
+  function removeSkinFiles(paths, done, expectedHashes) {
     var list = Array.isArray(paths) ? paths : [paths]
     var safe = []
     var dirs = allowedDirs()
@@ -220,8 +227,12 @@ Item {
       if (done) done(false, 1)
       return
     }
+    var hasPinned = expectedHashes && typeof expectedHashes === "object"
     var argv = ["sh", "-c", OmarchyFiles.REMOVE_SKIN_FILES_SCRIPT, "sh"]
-    for (var a = 0; a < safe.length; a++) argv.push(safe[a], SkinParser.sanitizeMd5(hashForPath(safe[a])))
+    for (var a = 0; a < safe.length; a++) {
+      var h = hasPinned ? expectedHashes[safe[a]] : hashForPath(safe[a])
+      argv.push(safe[a], SkinParser.sanitizeMd5(h))
+    }
     runJob(argv, null, function(code) {
       if (code === 0) {
         for (var j = 0; j < safe.length; j++) store.clearHash(safe[j])
@@ -318,6 +329,25 @@ Item {
     })
     if (!job) {
       if (done) done("error", "")
+      return
+    }
+    job.start()
+  }
+
+  // Fresh, uncached raw-byte MD5 of a regular non-symlink file on disk.
+  // Calls done(hash) with a 32-char hex MD5, "missing", or "" on error.
+  function readFileHash(filePath, done) {
+    var job = freshReadProc.createObject(store, {
+      command: ["sh", "-c", OmarchyFiles.READ_FILE_HASH_SCRIPT, "sh", String(filePath || "")],
+      callback: function(status, text) {
+        if (!done) return
+        if (status === "missing") { done("missing"); return }
+        if (status === "ok") { done(SkinParser.sanitizeMd5(String(text || "").trim())); return }
+        done("")
+      }
+    })
+    if (!job) {
+      if (done) done("")
       return
     }
     job.start()

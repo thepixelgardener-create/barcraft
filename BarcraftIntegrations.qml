@@ -135,7 +135,7 @@ Item {
           return
         }
         store.writeFile(integrations.updateHookPath, desired, function() { finish() },
-          { expect: Qt.md5(text), chmodExec: true })
+          { expect: Qt.md5(text) })
         return
       }
       if (!want) {
@@ -208,8 +208,15 @@ Item {
       notice("status.updateCheckFailed", "", true)
       return
     }
-    var remote = OmarchyFiles.parseRemoteManifestVersion(_updatePayload, "thepixelgardener.barcraft")
-    var cmp = remote ? OmarchyFiles.compareSemver(remote, pluginVersion) : null
+    var remote = ""
+    var cmp = null
+    try {
+      remote = OmarchyFiles.parseRemoteManifestVersion(_updatePayload, "thepixelgardener.barcraft")
+      cmp = remote ? OmarchyFiles.compareSemver(remote, pluginVersion) : null
+    } catch (e) {
+      remote = ""
+      cmp = null
+    }
     if (!remote || cmp === null) {
       updateState = "error"
       notice("status.updateCheckFailed", "", true)
@@ -260,7 +267,7 @@ Item {
   Process {
     id: updateCheckProc
     command: ["bash", "-c",
-      "set -o pipefail; curl -fsSL --proto =https --proto-redir =https --tlsv1.2 --connect-timeout 4 --max-redirs 3 --max-time 6 --max-filesize 16384 \"$1\" 2>/dev/null | head -c 16385",
+      "set -o pipefail; curl -q -fsSL --proto =https --proto-redir =https --tlsv1.2 --connect-timeout 4 --max-redirs 3 --max-time 6 --max-filesize 16384 -- \"$1\" 2>/dev/null | head -c 16385",
       "bash", integrations.remoteManifestUrl]
     stdout: StdioCollector {
       waitForEnd: true
