@@ -90,13 +90,20 @@ var FILE_GUARDS =
   "  if ! held \"$aside\" && has \"$aside\" \"$2\" && { [ -z \"$3\" ] || [ \"$(perm \"$aside\")\" = \"$3\" ]; }; then " +
   "    if [ -n \"$4\" ]; then " +
   // Copy verified metadata onto Barcraft's private hard link ($tmp), never
-  // $dest by path, and only while that inode is still Barcraft's unmodified
-  // copy — so a concurrent replacement or in-place edit at $dest is untouched.
-  "      if [ -e \"$4\" ] && [ ! -L \"$4\" ] && ! held \"$4\" && has \"$4\" \"$5\" && [ \"$(perm \"$4\")\" = \"$6\" ]; then " +
-  "        if ! copy_meta \"$aside\" \"$4\"; then " +
-  "          ln -P -T -- \"$aside\" \"$1\" 2>/dev/null || { trap - HUP INT TERM; return 5; }; " +
-  "          rm -f -- \"$aside\"; trap - HUP INT TERM; return 1; " +
-  "        fi; " +
+  // $dest ($7) by path, and only while $dest still points to our unmodified,
+  // unheld inode. If $dest was replaced or edited concurrently, restore $old
+  // and return 7 so the caller leaves $dest alone and reports a conflict (3).
+  "      if ! { [ \"$4\" -ef \"$7\" ] && [ ! -L \"$4\" ] && ! held \"$4\" && has \"$4\" \"$5\" && [ \"$(perm \"$4\")\" = \"$6\" ]; }; then " +
+  "        ln -P -T -- \"$aside\" \"$1\" 2>/dev/null || { trap - HUP INT TERM; return 5; }; " +
+  "        rm -f -- \"$aside\"; trap - HUP INT TERM; return 7; " +
+  "      fi; " +
+  "      if ! copy_meta \"$aside\" \"$4\"; then " +
+  "        ln -P -T -- \"$aside\" \"$1\" 2>/dev/null || { trap - HUP INT TERM; return 5; }; " +
+  "        rm -f -- \"$aside\"; trap - HUP INT TERM; return 1; " +
+  "      fi; " +
+  "      if ! { [ \"$4\" -ef \"$7\" ] && ! held \"$4\" && has \"$4\" \"$5\"; }; then " +
+  "        ln -P -T -- \"$aside\" \"$1\" 2>/dev/null || { trap - HUP INT TERM; return 5; }; " +
+  "        rm -f -- \"$aside\"; trap - HUP INT TERM; return 7; " +
   "      fi; " +
   "    fi; " +
   "    rm -f -- \"$aside\"; trc=$?; " +
@@ -199,10 +206,10 @@ var WRITE_FILE_SCRIPT =
   "if [ -n \"$old\" ] && [ \"$old\" != \"$dest\" ]; then " +
   // Keep $tmp linked to our inode until take() verifies $old and applies
   // $aside's metadata to $tmp directly; EXIT trap cleans up $tmp on any exit.
-  "  [ \"$tmp\" -ef \"$dest\" ] && has \"$dest\" \"$want\" || exit 1; " +
+  "  [ \"$tmp\" -ef \"$dest\" ] && has \"$dest\" \"$want\" || exit 3; " +
   "  if [ -L \"$old\" ] || { [ -e \"$old\" ] && [ ! -f \"$old\" ]; }; then rollback 1; fi; " +
-  "  take \"$old\" \"$expect_old\" \"$old_perm\" \"$tmp\" \"$want\" \"$tmp_perm\"; " +
-  "  case $? in 0) ;; 1) rollback 1 ;; 5) rollback 5 ;; *) rollback 3 ;; esac; " +
+  "  take \"$old\" \"$expect_old\" \"$old_perm\" \"$tmp\" \"$want\" \"$tmp_perm\" \"$dest\"; " +
+  "  case $? in 0) ;; 1) rollback 1 ;; 5) rollback 5 ;; 7) exit 3 ;; *) rollback 3 ;; esac; " +
   "  rm -f -- \"$tmp\"; trap - EXIT; " +
   "else " +
   "  rm -f -- \"$tmp\"; trap - EXIT; " +
