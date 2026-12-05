@@ -5,6 +5,12 @@ All notable changes to Barcraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.5] - 2026-12-05
+
+### Fixed
+
+- **Cross-name rename preserves the original skin if destination changes concurrently**: `take()` now checks `[ "$tmp" -ef "$dest" ]` alongside content/open-writer checks both before and after `copy_meta "$aside" "$tmp"`. If a concurrent save replaces or edits `$dest` during a rename, `$old` is restored in place, `$dest` is left untouched, and `WRITE_FILE_SCRIPT` exits `3` (conflict) instead of discarding `$old` and reporting success. Reported in omacom/omarchy-plugin-marketplace#15654.
+
 ## [0.9.4] - 2026-12-05
 
 ### Fixed

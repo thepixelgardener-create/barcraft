@@ -2228,8 +2228,11 @@ test("cross-name rename never applies old file mode or ACL to a concurrent repla
       expectOld: md5("original\n"),
       env: Object.assign({}, process.env, { PATH: shim + ":" + process.env.PATH })
     })
-    assert.strictEqual(rc, 0)
+    assert.strictEqual(rc, 3, "concurrent replacement at dest during rename must report conflict (exit 3)")
     assert.strictEqual(fs.existsSync(marker), true, "race shim must have fired")
+    assert.strictEqual(fs.existsSync(source), true, "original skin must be restored, not discarded")
+    assert.strictEqual(fs.readFileSync(source, "utf8"), "original\n")
+    assert.strictEqual(fs.statSync(source).mode & 0o777, 0o644)
     assert.strictEqual(fs.readFileSync(dest, "utf8"), "concurrent-save\n")
     assert.strictEqual(fs.statSync(dest).mode & 0o777, 0o600, "replacement file must keep its own 0600 mode")
     if (aclApplied) {
