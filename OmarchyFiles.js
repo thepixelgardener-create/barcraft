@@ -89,9 +89,14 @@ var FILE_GUARDS =
   "  fi; " +
   "  if ! held \"$aside\" && has \"$aside\" \"$2\" && { [ -z \"$3\" ] || [ \"$(perm \"$aside\")\" = \"$3\" ]; }; then " +
   "    if [ -n \"$4\" ]; then " +
-  "      if ! copy_meta \"$aside\" \"$4\"; then " +
-  "        ln -P -T -- \"$aside\" \"$1\" 2>/dev/null || { trap - HUP INT TERM; return 5; }; " +
-  "        rm -f -- \"$aside\"; trap - HUP INT TERM; return 1; " +
+  // Copy verified metadata onto Barcraft's private hard link ($tmp), never
+  // $dest by path, and only while that inode is still Barcraft's unmodified
+  // copy — so a concurrent replacement or in-place edit at $dest is untouched.
+  "      if [ -e \"$4\" ] && [ ! -L \"$4\" ] && ! held \"$4\" && has \"$4\" \"$5\" && [ \"$(perm \"$4\")\" = \"$6\" ]; then " +
+  "        if ! copy_meta \"$aside\" \"$4\"; then " +
+  "          ln -P -T -- \"$aside\" \"$1\" 2>/dev/null || { trap - HUP INT TERM; return 5; }; " +
+  "          rm -f -- \"$aside\"; trap - HUP INT TERM; return 1; " +
+  "        fi; " +
   "      fi; " +
   "    fi; " +
   "    rm -f -- \"$aside\"; trc=$?; " +
@@ -190,13 +195,19 @@ var WRITE_FILE_SCRIPT =
   "else " +
   "  exit 1; " +
   "fi; " +
-  "rm -f -- \"$tmp\"; trap - EXIT; trap - HUP INT TERM; " +
-  // Another save that replaced ours right after the swap is the newer one.
-  "has \"$dest\" \"$want\" || { [ -n \"$expect\" ] && exit 3; exit 1; }; " +
+  "trap - HUP INT TERM; " +
   "if [ -n \"$old\" ] && [ \"$old\" != \"$dest\" ]; then " +
+  // Keep $tmp linked to our inode until take() verifies $old and applies
+  // $aside's metadata to $tmp directly; EXIT trap cleans up $tmp on any exit.
+  "  [ \"$tmp\" -ef \"$dest\" ] && has \"$dest\" \"$want\" || exit 1; " +
   "  if [ -L \"$old\" ] || { [ -e \"$old\" ] && [ ! -f \"$old\" ]; }; then rollback 1; fi; " +
-  "  take \"$old\" \"$expect_old\" \"$old_perm\" \"$dest\"; " +
+  "  take \"$old\" \"$expect_old\" \"$old_perm\" \"$tmp\" \"$want\" \"$tmp_perm\"; " +
   "  case $? in 0) ;; 1) rollback 1 ;; 5) rollback 5 ;; *) rollback 3 ;; esac; " +
+  "  rm -f -- \"$tmp\"; trap - EXIT; " +
+  "else " +
+  "  rm -f -- \"$tmp\"; trap - EXIT; " +
+  // Another save that replaced ours right after the swap is the newer one.
+  "  has \"$dest\" \"$want\" || { [ -n \"$expect\" ] && exit 3; exit 1; }; " +
   "fi"
 
 // Removes skin files given as PATH MD5 pairs, each only while it is still the

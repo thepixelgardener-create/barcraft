@@ -5,6 +5,12 @@ All notable changes to Barcraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.4] - 2026-12-05
+
+### Fixed
+
+- **Cross-name rename metadata copy is bound to Barcraft's own inode**: `WRITE_FILE_SCRIPT` now keeps the private temporary hard link (`$tmp`) alive until `take()` verifies the old file, verifies `$tmp` is still Barcraft's unmodified, unheld inode, and applies `$aside`'s mode, group, and POSIX ACLs to `$tmp` instead of `$dest` by path. A concurrent save replacing `$dest` can never receive the old file's permissions or ACLs. Reported in omacom/omarchy-plugin-marketplace#15654.
+
 ## [0.9.3] - 2026-12-05
 
 ### Security & Hardening
