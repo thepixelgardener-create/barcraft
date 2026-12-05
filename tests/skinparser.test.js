@@ -954,6 +954,8 @@ test("StudioContent resets screenTarget when edited monitor disconnects without 
     screenTarget: "DP-2",
     screenNames: ["eDP-1", "DP-2"],
     confirmOverwriteName: "My Skin",
+    confirmOverwriteTarget: "DP-2",
+    confirmOverwriteHash: "0123456789abcdef0123456789abcdef",
     pendingPreview: "islands",
     previewTimer: { stop: () => { timerStopped++ } },
     engine: {
@@ -974,6 +976,8 @@ test("StudioContent resets screenTarget when edited monitor disconnects without 
   ctx.resetDisconnectedTarget()
   assert.strictEqual(ctx.screenTarget, "")
   assert.strictEqual(ctx.confirmOverwriteName, "")
+  assert.strictEqual(ctx.confirmOverwriteTarget, "")
+  assert.strictEqual(ctx.confirmOverwriteHash, "")
   assert.strictEqual(ctx.pendingPreview, "")
   assert.strictEqual(previewCleared, 1)
   assert.strictEqual(timerStopped, 1)
@@ -1035,19 +1039,19 @@ test("files on disk: a name-only skin still loads, newer-format skips reach diag
   assert.ok(diag && diag.adjustments.some(a => /skipped: glow/.test(a.message)))
 })
 
-test("StudioContent only honours an overwrite confirmation on the target it was armed for", () => {
+test("StudioContent only honours an overwrite confirmation on the target and hash it was armed for", () => {
   const fs = require("fs")
   const vm = require("vm")
   const qml = fs.readFileSync(path.join(__dirname, "..", "StudioContent.qml"), "utf8")
   const m = qml.match(/^  (function saveSkin\(\) \{[\s\S]*?^  \})/m)
   assert.ok(m, "missing saveSkin in StudioContent.qml")
   const calls = []
+  const armedHash = "0123456789abcdef0123456789abcdef"
   const ctx = vm.createContext({
     screenTarget: "",
     confirmOverwriteName: "Neon",
     confirmOverwriteTarget: "DP-2",
-    lastSaveName: "",
-    lastSaveTarget: "",
+    confirmOverwriteHash: armedHash,
     nameField: { text: "Neon" },
     overwriteTimer: { restart() {}, stop() {} },
     showStatus() {},
@@ -1055,17 +1059,19 @@ test("StudioContent only honours an overwrite confirmation on the target it was 
     tr: k => k,
     engine: {
       committedSkinFor: () => ({ name: "Neon" }),
-      saveUserSkin: (name, force, target) => { calls.push({ name, force, target }); return { ok: true } }
+      saveUserSkin: (name, force, target, hash) => { calls.push({ name, force, target, hash }); return { ok: true } }
     }
   })
   vm.runInContext(m[1], ctx)
   ctx.saveSkin()
-  assert.deepStrictEqual(calls[0], { name: "Neon", force: false, target: "" })
+  assert.deepStrictEqual(calls[0], { name: "Neon", force: false, target: "", hash: "" })
   ctx.screenTarget = "DP-2"
   ctx.confirmOverwriteName = "Neon"
   ctx.confirmOverwriteTarget = "DP-2"
+  ctx.confirmOverwriteHash = armedHash
   ctx.saveSkin()
-  assert.deepStrictEqual(calls[1], { name: "Neon", force: true, target: "DP-2" })
+  assert.deepStrictEqual(calls[1], { name: "Neon", force: true, target: "DP-2", hash: armedHash })
+  assert.strictEqual(ctx.confirmOverwriteHash, "")
 })
 
 test("pinnedScanSlugs collects active, monitor, draft, renamed-reserved, and recent slugs safely", () => {
@@ -1397,6 +1403,21 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
   const before = calls.length
   ctx.barConfig = { background: "glassy" }
   ctx.syncBlur()
+  assert.strictEqual(calls.length, before)
+
+  // 6. Independently enabled global Glassy (preBlurBackground === "") stays glassy
+  // when switching from a blur skin to a non-blur skin (never replaced with opaque).
+  ctx.standard = false
+  ctx.barConfig = { background: "glassy" }
+  ctx.barGlassy = true
+  ctx.preBlurBackground = ""
+  ctx.committedBlur = true
+  ctx.syncBlur()
+  assert.strictEqual(ctx.preBlurBackground, "")
+  assert.strictEqual(calls.length, before)
+  ctx.committedBlur = false
+  ctx.syncBlur()
+  assert.strictEqual(ctx.preBlurBackground, "")
   assert.strictEqual(calls.length, before)
 })
 

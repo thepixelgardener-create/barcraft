@@ -45,11 +45,11 @@ Column {
   property string renamingId: ""
   property string confirmDeleteId: ""
   property string confirmOverwriteName: ""
-  // The display an armed overwrite confirmation belongs to: confirming on a
-  // different target must never force-overwrite with that target's skin.
+  // The display and exact on-disk hash an armed overwrite confirmation belongs
+  // to: confirming on a different target or after another edit lands on disk
+  // must never force-overwrite.
   property string confirmOverwriteTarget: ""
-  property string lastSaveName: ""
-  property string lastSaveTarget: ""
+  property string confirmOverwriteHash: ""
   property string pendingPreview: ""
 
   SkinLook {
@@ -89,6 +89,7 @@ Column {
       screenTarget = ""
       confirmOverwriteName = ""
       confirmOverwriteTarget = ""
+      confirmOverwriteHash = ""
       pendingPreview = ""
       previewTimer.stop()
       if (engine) engine.clearPreview()
@@ -166,15 +167,17 @@ Column {
   Connections {
     target: root.engine
     function onNotice(key, arg, isError) {
-      // Arm the confirmation only while Studio still edits the target that
-      // save came from.
-      if (key === "status.saveChangedExternally" && root.lastSaveName !== ""
-          && root.lastSaveTarget === root.screenTarget) {
-        root.confirmOverwriteName = root.lastSaveName
-        root.confirmOverwriteTarget = root.lastSaveTarget
+      root.showStatus(root.formatNotice(root.tr(key), arg), isError)
+    }
+    function onSaveOverwriteArmed(name, target, expectedHash) {
+      // Arm the confirmation only for the exact hash observed at warning time
+      // and while Studio still edits the target that save came from.
+      if (root.panelOpen && name !== "" && target === root.screenTarget && expectedHash !== "") {
+        root.confirmOverwriteName = name
+        root.confirmOverwriteTarget = target
+        root.confirmOverwriteHash = expectedHash
         overwriteTimer.restart()
       }
-      root.showStatus(root.formatNotice(root.tr(key), arg), isError)
     }
     function onSkinRenamed(oldId, newId) {
       if (!newId) return
@@ -200,6 +203,7 @@ Column {
     confirmDeleteId = ""
     confirmOverwriteName = ""
     confirmOverwriteTarget = ""
+    confirmOverwriteHash = ""
     pendingPreview = ""
     previewTimer.stop()
     if (engine) engine.clearPreview()
@@ -243,6 +247,7 @@ Column {
     root.screenTarget = target
     root.confirmOverwriteName = ""
     root.confirmOverwriteTarget = ""
+    root.confirmOverwriteHash = ""
     root.pendingPreview = ""
     previewTimer.restart()
   }
@@ -324,6 +329,7 @@ Column {
     onTriggered: {
       root.confirmOverwriteName = ""
       root.confirmOverwriteTarget = ""
+      root.confirmOverwriteHash = ""
     }
   }
 
@@ -332,19 +338,20 @@ Column {
     var current = engine.committedSkinFor(screenTarget)
     var wanted = nameField.text || (current ? current.name : "")
     var confirmed = confirmOverwriteName !== "" && confirmOverwriteName === wanted
-      && confirmOverwriteTarget === screenTarget
-    lastSaveName = wanted
-    lastSaveTarget = screenTarget
-    var res = engine.saveUserSkin(wanted, confirmed, screenTarget)
+      && confirmOverwriteTarget === screenTarget && confirmOverwriteHash !== ""
+    var expectedHash = confirmed ? confirmOverwriteHash : ""
+    var res = engine.saveUserSkin(wanted, confirmed, screenTarget, expectedHash)
     if (res && res.needsConfirm) {
       confirmOverwriteName = wanted
       confirmOverwriteTarget = screenTarget
+      confirmOverwriteHash = String(res.confirmHash || "")
       overwriteTimer.restart()
       showStatus(formatNotice(tr("status.confirmOverwrite"), res.conflictName), true)
       return
     }
     confirmOverwriteName = ""
     confirmOverwriteTarget = ""
+    confirmOverwriteHash = ""
     overwriteTimer.stop()
     nameField.text = ""
     if (nameField.activeFocus) {

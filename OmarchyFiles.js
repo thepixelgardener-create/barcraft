@@ -87,7 +87,16 @@ var FILE_GUARDS =
 var WRITE_FILE_SCRIPT =
   "dest=$1; want=$2; noclobber=$3; mkexec=$4; old=$5; expect=$6; expect_old=$7; " +
   FILE_GUARDS +
-  "swap() { mv --exchange -T -- \"$tmp\" \"$dest\" 2>/dev/null; }; " +
+  "swap() { mv -f --exchange -T -- \"$tmp\" \"$dest\" 2>/dev/null; }; " +
+  "perm() { " +
+  "  pm=$(stat -c '%a' -- \"$1\" 2>/dev/null) || return 1; " +
+  "  if command -v getfacl >/dev/null 2>&1; then " +
+  "    pa=$(getfacl --omit-header --numeric -- \"$1\" 2>/dev/null); " +
+  "  else " +
+  "    pa=$(ls -ld -- \"$1\" 2>/dev/null | cut -d' ' -f1); " +
+  "  fi; " +
+  "  printf '%s|%s\\n' \"$pm\" \"$pa\"; " +
+  "}; " +
   // Undoes a noClobber write whose old file can't go, removing the new file
   // only while it is still exactly what Barcraft wrote.
   "rollback() { " +
@@ -108,13 +117,17 @@ var WRITE_FILE_SCRIPT =
   "trap 'rm -f -- \"$tmp\"' EXIT; " +
   "cat > \"$tmp\" || exit 1; " +
   "[ \"$(md5 < \"$tmp\")\" = \"$want\" ] || exit 1; " +
-  "if [ ! -L \"$dest\" ] && [ -f \"$dest\" ]; then chmod --reference=\"$dest\" -- \"$tmp\" || exit 1; " +
+  "orig_perm=; " +
+  "if [ ! -L \"$dest\" ] && [ -f \"$dest\" ]; then " +
+  "  cp --attributes-only --preserve=mode -- \"$dest\" \"$tmp\" || exit 1; " +
+  "  orig_perm=$(perm \"$tmp\") || exit 1; " +
   "else m=$(umask); chmod \"$(printf '%o' $(( 0666 & ~m )))\" -- \"$tmp\" || exit 1; fi; " +
   "if [ \"$mkexec\" = 1 ]; then chmod 0755 -- \"$tmp\" || exit 1; fi; " +
+  "tmp_perm=$(perm \"$tmp\") || exit 1; " +
   "if [ \"$expect\" = missing ]; then ln -- \"$tmp\" \"$dest\" 2>/dev/null || exit 3; " +
   "elif [ \"$noclobber\" = 1 ]; then ln -- \"$tmp\" \"$dest\" 2>/dev/null || exit 2; " +
   "elif [ -n \"$expect\" ]; then " +
-  "  has \"$dest\" \"$expect\" || exit 3; " +
+  "  [ -n \"$orig_perm\" ] && has \"$dest\" \"$expect\" || exit 3; " +
   "  trap '' HUP INT TERM; " +
   "  if ! swap; then " +
   "    [ -e \"$dest\" ] || [ -L \"$dest\" ] || exit 3; " +
@@ -123,11 +136,11 @@ var WRITE_FILE_SCRIPT =
   // $tmp now holds what $dest held at the instant of the swap, so from here
   // on it is only ever removed on purpose.
   "  trap - EXIT; " +
-  "  if held \"$tmp\" || ! has \"$tmp\" \"$expect\"; then " +
+  "  if held \"$tmp\" || ! has \"$tmp\" \"$expect\" || [ \"$(perm \"$tmp\")\" != \"$orig_perm\" ]; then " +
   "    if swap; then " +
   // $tmp is now the copy that sat at $dest for a moment. It goes only while
   // it is still exactly Barcraft's and nobody is writing into it.
-  "      if ! held \"$tmp\" && has \"$tmp\" \"$want\"; then rm -f -- \"$tmp\"; exit 3; fi; " +
+  "      if ! held \"$tmp\" && has \"$tmp\" \"$want\" && [ \"$(perm \"$tmp\")\" = \"$tmp_perm\" ]; then rm -f -- \"$tmp\"; exit 3; fi; " +
   // Something newer reached that copy (a save, or an editor that opened it):
   // it goes back in place, and the save before it is kept beside it.
   "      swap; " +
@@ -203,6 +216,15 @@ var READ_FILE_SCRIPT =
   "n=$(wc -c < \"$tmp\" 2>/dev/null || echo " + (MAX_READ_FILE_BYTES + 1) + "); " +
   "[ \"$n\" -le " + MAX_READ_FILE_BYTES + " ] || exit 4; " +
   "cat -- \"$tmp\""
+
+// Fresh uncached raw-byte MD5 of a regular non-symlink file.
+// Exit codes: 0 ok (32-char hex MD5 on stdout), 3 missing, 4 unreadable/symlink/error.
+var READ_FILE_HASH_SCRIPT =
+  "p=$1; " +
+  "[ -n \"$p\" ] || exit 4; " +
+  "if [ ! -e \"$p\" ] && [ ! -L \"$p\" ]; then exit 3; fi; " +
+  "[ ! -L \"$p\" ] && [ -f \"$p\" ] && [ -r \"$p\" ] || exit 4; " +
+  "md5sum < \"$p\" | cut -d' ' -f1"
 
 var MAX_SCANNED_SKINS = 200
 var MAX_SKIN_FILE_BYTES = 32768
@@ -548,6 +570,7 @@ if (typeof module !== "undefined") {
     REMOVE_SKIN_FILES_SCRIPT: REMOVE_SKIN_FILES_SCRIPT,
     REMOVE_IF_UNCHANGED_SCRIPT: REMOVE_IF_UNCHANGED_SCRIPT,
     READ_FILE_SCRIPT: READ_FILE_SCRIPT,
+    READ_FILE_HASH_SCRIPT: READ_FILE_HASH_SCRIPT,
     MAX_READ_FILE_BYTES: MAX_READ_FILE_BYTES,
     MAX_SCANNED_SKINS: MAX_SCANNED_SKINS,
     MAX_SKIN_FILE_BYTES: MAX_SKIN_FILE_BYTES,

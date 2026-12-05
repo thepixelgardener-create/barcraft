@@ -156,6 +156,7 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     return m[1]
   }
   const notices = []
+  const armedConfirmations = []
   const renamedEvents = []
   const jobs = []
   let rescans = 0
@@ -204,11 +205,21 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     persistDebounce: { restart: () => {} },
     persistState: () => { persists++ },
     notice: (key, arg, isError) => { notices.push({ key, arg, isError }) },
+    saveOverwriteArmed: (rawName, screenTarget, expectedHash) => {
+      armedConfirmations.push({ rawName, screenTarget, expectedHash })
+    },
     skinRenamed: (oldId, newId) => { renamedEvents.push({ oldId, newId }) },
     store: {
       hashForPath: p => hashes[p] || "",
       recordHash: (p, t) => { hashes[p] = md5(t) },
       rescan: () => { rescans++ },
+      readFileHash: (p, done) => {
+        const r = spawnSync("sh", ["-c", P.READ_FILE_HASH_SCRIPT, "sh", String(p || "")], { encoding: "utf8" })
+        if (!done) return
+        if (r.status === 3) { done("missing"); return }
+        if (r.status === 0) { done(P.sanitizeMd5(String(r.stdout || "").trim())); return }
+        done("")
+      },
       runJob: (argv, stdin, done) => {
         jobs.push({ argv, stdin })
         if (done) done(0)
@@ -278,7 +289,7 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     "stateJson", "applyState", "_migrateRenamedIds"
   ]
   vm.runInContext("var engine = this;\n" + fns.map(method).join("\n"), ctx)
-  return { ctx, notices, renamedEvents, jobs, hashes, getRescans: () => rescans, getPersists: () => persists }
+  return { ctx, notices, armedConfirmations, renamedEvents, jobs, hashes, getRescans: () => rescans, getPersists: () => persists }
 }
 
 test("failed delete preserves Studio state, monitor assignments, and reports error", () => {
@@ -455,11 +466,12 @@ test("concurrent external edit blocks silent overwrite, keeps draft, and lets co
     assert.strictEqual(h.ctx.committedSkin.height, 40)
     assert.strictEqual(fs.readFileSync(file, "utf8"), external)
     assert.ok(h.getRescans() >= 1)
-    // The rescan reads the external version the user is now warned about.
+    // The rescan reads the external version; confirmation was pinned to external's hash.
+    assert.strictEqual(h.armedConfirmations[h.armedConfirmations.length - 1].expectedHash, md5(external))
     h.hashes[file] = md5(external)
 
-    // Confirmed overwrite writes Studio's version cleanly.
-    h.ctx.saveUserSkin("Studio Skin", true, "")
+    // Confirmed overwrite with the armed hash writes Studio's version cleanly.
+    h.ctx.saveUserSkin("Studio Skin", true, "", h.armedConfirmations[h.armedConfirmations.length - 1].expectedHash)
     assert.strictEqual(h.notices[h.notices.length - 1].key, "status.saved")
     assert.strictEqual(h.ctx.hasCustomDraft, false)
     assert.strictEqual(P.parseToml(fs.readFileSync(file, "utf8"), "studio-skin", "user").height, 40)
@@ -468,7 +480,7 @@ test("concurrent external edit blocks silent overwrite, keeps draft, and lets co
   }
 })
 
-test("a confirmed overwrite still stops for an edit made after the warning", () => {
+test("a confirmed overwrite still stops for an edit made after the warning even if the watcher already rescanned it", () => {
   const env = makeTempEnv()
   try {
     const file = path.join(env.userDir, "studio-skin.toml")
@@ -485,18 +497,23 @@ test("a confirmed overwrite still stops for an edit made after the warning", () 
     fs.writeFileSync(file, external, "utf8")
     h.ctx.saveUserSkin("Studio Skin", false, "")
     assert.strictEqual(h.notices[h.notices.length - 1].key, "status.saveChangedExternally")
+    const firstArmed = h.armedConfirmations[h.armedConfirmations.length - 1]
+    assert.strictEqual(firstArmed.expectedHash, md5(external))
     h.hashes[file] = md5(external)
 
-    // Another edit lands after the warning, before the user confirms.
+    // Another edit lands after the warning AND the watcher updates store.skinHashes
+    // to `later` before the user presses Save a second time.
     fs.writeFileSync(file, later, "utf8")
-    h.ctx.saveUserSkin("Studio Skin", true, "")
+    h.hashes[file] = md5(later)
+    h.ctx.saveUserSkin("Studio Skin", true, "", firstArmed.expectedHash)
     assert.strictEqual(h.notices[h.notices.length - 1].key, "status.saveChangedExternally")
     assert.strictEqual(fs.readFileSync(file, "utf8"), later)
     assert.strictEqual(h.ctx.hasCustomDraft, true)
 
-    // Once the rescan has read it, confirming again overwrites that version.
-    h.hashes[file] = md5(later)
-    h.ctx.saveUserSkin("Studio Skin", true, "")
+    // The second warning armed confirmation for `later`; confirming that writes Studio's version.
+    const secondArmed = h.armedConfirmations[h.armedConfirmations.length - 1]
+    assert.strictEqual(secondArmed.expectedHash, md5(later))
+    h.ctx.saveUserSkin("Studio Skin", true, "", secondArmed.expectedHash)
     assert.strictEqual(h.notices[h.notices.length - 1].key, "status.saved")
     assert.strictEqual(P.parseToml(fs.readFileSync(file, "utf8"), "studio-skin", "user").height, 40)
   } finally {
@@ -737,8 +754,10 @@ test("external edit followed by watcher rescan still blocks silent overwrite on 
     assert.strictEqual(h.ctx.committedSkin.height, 40)
     assert.strictEqual(fs.readFileSync(file, "utf8"), external)
 
-    // Confirmed overwrite writes Studio's version and clears the draft hash.
-    h.ctx.saveUserSkin("Studio Skin", true, "")
+    // Confirmed overwrite with the armed hash writes Studio's version and clears the draft hash.
+    const armed = h.armedConfirmations[h.armedConfirmations.length - 1]
+    assert.strictEqual(armed.expectedHash, md5(external))
+    h.ctx.saveUserSkin("Studio Skin", true, "", armed.expectedHash)
     assert.strictEqual(h.notices[h.notices.length - 1].key, "status.saved")
     assert.strictEqual(h.ctx.hasCustomDraft, false)
     assert.strictEqual(h.ctx.draftBaseHash, "")
@@ -816,10 +835,16 @@ test("draft restored from 0.7.0 state without a recorded base hash asks before o
     const first = h.ctx.saveUserSkin("Legacy Draft", false, "")
     assert.strictEqual(first.ok, false)
     assert.strictEqual(first.needsConfirm, true)
+    assert.strictEqual(first.confirmHash, md5(onDisk))
     assert.strictEqual(fs.readFileSync(file, "utf8"), onDisk)
 
-    // Confirmed overwrite writes Studio's draft.
-    const confirmed = h.ctx.saveUserSkin("Legacy Draft", true, "")
+    // Confirmed overwrite without the pinned hash refuses and re-prompts.
+    const unpinned = h.ctx.saveUserSkin("Legacy Draft", true, "")
+    assert.strictEqual(unpinned.ok, false)
+    assert.strictEqual(unpinned.needsConfirm, true)
+
+    // Confirmed overwrite with the pinned hash writes Studio's draft.
+    const confirmed = h.ctx.saveUserSkin("Legacy Draft", true, "", first.confirmHash)
     assert.strictEqual(confirmed.ok, true)
     assert.strictEqual(P.parseToml(fs.readFileSync(file, "utf8"), "legacy-draft", "user").height, 38)
   } finally {
@@ -1763,6 +1788,82 @@ test("has() rejects empty expect on unreadable files and WRITE_FILE_SCRIPT fails
     assert.deepStrictEqual(leftoverTemps(env.userDir), [])
   } finally {
     cleanupDir(env.root)
+  }
+})
+
+test("WRITE_FILE_SCRIPT preserves POSIX ACLs and detects permission-only changes during swap", () => {
+  const env = makeTempEnv()
+  const shim = fs.mkdtempSync(path.join(os.tmpdir(), "barcraft-perm-shim-"))
+  try {
+    const target = path.join(env.userDir, "shared.toml")
+    const before = "v1\n"
+    const after = "v2\n"
+    fs.writeFileSync(target, before, { encoding: "utf8", mode: 0o640 })
+
+    // 1. Permission-only change (chmod 0640 -> 0600) landing between cp --preserve=mode and swap:
+    //    swap detects the mismatch, restores the 0600 original, and exits 3.
+    const marker = path.join(shim, "did-chmod")
+    const realMv = spawnSync("sh", ["-c", "command -v mv"], { encoding: "utf8" }).stdout.trim()
+    fs.writeFileSync(path.join(shim, "mv"),
+      "#!/bin/sh\n" +
+      "if [ ! -e \"" + marker + "\" ]; then\n" +
+      "  : > \"" + marker + "\"\n" +
+      "  chmod 0600 -- \"" + target + "\"\n" +
+      "fi\n" +
+      "exec \"" + realMv + "\" \"$@\"\n",
+      { mode: 0o755 })
+    const race = spawnSync("sh", ["-c", P.WRITE_FILE_SCRIPT, "sh", target, md5(after), "0", "0", "", md5(before), ""], {
+      input: after,
+      encoding: "utf8",
+      env: Object.assign({}, process.env, { PATH: shim + ":" + process.env.PATH })
+    })
+    assert.strictEqual(race.status, 3)
+    assert.strictEqual(fs.readFileSync(target, "utf8"), before)
+    assert.strictEqual(fs.statSync(target).mode & 0o777, 0o600, "concurrent chmod 0600 must be preserved")
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
+
+    // 2. Retry succeeds and keeps the 0600 mode.
+    assert.strictEqual(runWriteFile(target, after, { expect: md5(before) }), 0)
+    assert.strictEqual(fs.readFileSync(target, "utf8"), after)
+    assert.strictEqual(fs.statSync(target).mode & 0o777, 0o600)
+
+    // 3. When POSIX ACL tools are available, ACLs are preserved across swaps and ACL-only races exit 3.
+    const hasAcl = spawnSync("sh", ["-c", "command -v setfacl >/dev/null 2>&1 && command -v getfacl >/dev/null 2>&1"]).status === 0
+    if (hasAcl) {
+      const aclSet = spawnSync("setfacl", ["-m", "u:nobody:r--", target])
+      if (aclSet.status === 0) {
+        const aclBefore = spawnSync("getfacl", ["--omit-header", "--numeric", target], { encoding: "utf8" }).stdout
+        const v3 = "v3\n"
+        assert.strictEqual(runWriteFile(target, v3, { expect: md5(after) }), 0)
+        const aclAfter = spawnSync("getfacl", ["--omit-header", "--numeric", target], { encoding: "utf8" }).stdout
+        assert.strictEqual(aclAfter, aclBefore, "POSIX ACL must be preserved across atomic swap")
+
+        // ACL-only change landing right before swap must be detected and restored (exit 3).
+        const aclMarker = path.join(shim, "did-acl")
+        fs.writeFileSync(path.join(shim, "mv"),
+          "#!/bin/sh\n" +
+          "if [ ! -e \"" + aclMarker + "\" ]; then\n" +
+          "  : > \"" + aclMarker + "\"\n" +
+          "  setfacl -m u:nobody:rw- -- \"" + target + "\"\n" +
+          "fi\n" +
+          "exec \"" + realMv + "\" \"$@\"\n",
+          { mode: 0o755 })
+        const v4 = "v4\n"
+        const aclRace = spawnSync("sh", ["-c", P.WRITE_FILE_SCRIPT, "sh", target, md5(v4), "0", "0", "", md5(v3), ""], {
+          input: v4,
+          encoding: "utf8",
+          env: Object.assign({}, process.env, { PATH: shim + ":" + process.env.PATH })
+        })
+        assert.strictEqual(aclRace.status, 3)
+        assert.strictEqual(fs.readFileSync(target, "utf8"), v3)
+        const aclRestored = spawnSync("getfacl", ["--omit-header", "--numeric", target], { encoding: "utf8" }).stdout
+        assert.ok(/user:\d+:rw-/.test(aclRestored), "concurrent ACL change must be preserved")
+        assert.deepStrictEqual(leftoverTemps(env.userDir), [])
+      }
+    }
+  } finally {
+    cleanupDir(env.root)
+    fs.rmSync(shim, { recursive: true, force: true })
   }
 })
 

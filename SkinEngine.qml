@@ -119,6 +119,9 @@ Item {
 
   // Studio messages: a translation key, its %1, and whether it's an error.
   signal notice(string key, string arg, bool isError)
+  // Arms a second-press Save confirmation pinned to the exact on-disk hash
+  // observed when the warning was shown.
+  signal saveOverwriteArmed(string rawName, string screenTarget, string expectedHash)
   // Emitted after a saved skin rename is confirmed on disk.
   signal skinRenamed(string oldId, string newId)
 
@@ -755,7 +758,8 @@ Item {
       }
       return
     }
-    var restore = (preBlurBackground === "none" || preBlurBackground === "opaque") ? preBlurBackground : "opaque"
+    if (preBlurBackground !== "none" && preBlurBackground !== "opaque") return
+    var restore = preBlurBackground
     preBlurBackground = ""
     persistDebounce.restart()
     runCommand(["omarchy-bar", "background", restore])
@@ -839,7 +843,7 @@ Item {
     userSkins = updated
   }
 
-  function saveUserSkin(rawName, forceOverwrite, screenName) {
+  function saveUserSkin(rawName, forceOverwrite, screenName, confirmedHash) {
     var targetScreen = normalizeTarget(screenName)
     var sourceSkin = committedSkinFor(targetScreen)
     var cleanName = SkinParser.sanitizeLabel(rawName, 40)
@@ -850,7 +854,11 @@ Item {
     var inPlaceId = (baseId && !isSkinShared(baseId, targetScreen)) ? baseId : ""
     var target = SkinParser.resolveSaveTarget(cleanName, userSkins, inPlaceId, builtinIdTaken, !!forceOverwrite)
     if (target.needsConfirm) {
-      return { ok: false, needsConfirm: true, slug: target.slug, conflictName: target.conflictName }
+      var conflictExisting = findSkinById(target.slug)
+      var conflictDest = (conflictExisting && conflictExisting.path && SkinParser.isSafeSkinPath(conflictExisting.path, [userSkinsDir]))
+        ? conflictExisting.path : skinPath(target.slug)
+      var conflictHash = SkinParser.sanitizeMd5(store.hashForPath(conflictDest)) || "missing"
+      return { ok: false, needsConfirm: true, slug: target.slug, conflictName: target.conflictName, confirmHash: conflictHash }
     }
     var slug = target.slug
     var existing = target.overwrite ? findSkinById(slug) : null
@@ -871,26 +879,36 @@ Item {
       if (hasDraftFor(targetScreen)) {
         expectHash = _draftBaseHashFor(targetScreen)
         if (!expectHash) {
-          return { ok: false, needsConfirm: true, slug: target.slug, conflictName: cleanName }
+          return { ok: false, needsConfirm: true, slug: target.slug, conflictName: cleanName,
+                   confirmHash: SkinParser.sanitizeMd5(store.hashForPath(dest)) || "missing" }
         }
       } else {
         expectHash = SkinParser.sanitizeMd5(store.hashForPath(dest))
         if (!expectHash) {
-          return { ok: false, needsConfirm: true, slug: target.slug, conflictName: cleanName }
+          return { ok: false, needsConfirm: true, slug: target.slug, conflictName: cleanName,
+                   confirmHash: "missing" }
         }
       }
     } else if (target.overwrite) {
-      // A confirmed overwrite replaces the version the user was warned about,
-      // which is the one Barcraft last read. An edit made after that warning
-      // was never part of the choice, so it stops the save again.
-      expectHash = SkinParser.sanitizeMd5(store.hashForPath(dest)) || "missing"
+      // A confirmed overwrite replaces ONLY the exact version the user was
+      // warned about, never whatever a later watcher scan may have read.
+      var pinned = (confirmedHash === "missing") ? "missing" : SkinParser.sanitizeMd5(confirmedHash)
+      if (!pinned) {
+        return { ok: false, needsConfirm: true, slug: target.slug, conflictName: cleanName,
+                 confirmHash: SkinParser.sanitizeMd5(store.hashForPath(dest)) || "missing" }
+      }
+      expectHash = pinned
     }
 
     store.writeFile(dest, SkinParser.serializeToml(toSave), function(ok, code) {
       if (!ok) {
         if (code === 3) {
           store.rescan()
-          engine.notice("status.saveChangedExternally", cleanName, true)
+          store.readFileHash(dest, function(diskHash) {
+            var armedHash = (diskHash === "missing") ? "missing" : SkinParser.sanitizeMd5(diskHash)
+            if (armedHash) engine.saveOverwriteArmed(String(rawName || ""), targetScreen, armedHash)
+            engine.notice("status.saveChangedExternally", cleanName, true)
+          })
         } else {
           if (code === 5) store.rescan()
           engine.notice(code === 2 ? "status.saveExists" : "status.saveFailed", slug, true)

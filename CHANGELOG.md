@@ -5,6 +5,14 @@ All notable changes to Barcraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.2] - 2026-12-05
+
+### Fixed
+
+- **Confirmed overwrite pins the exact warning-time hash**: Studio now snapshots the exact raw-byte MD5 on disk (`readFileHash`) when a save fails with an external change (or synchronously captures the warned hash on name/shared-skin conflicts) and passes that pinned hash on the second Save. `SkinEngine.saveUserSkin()` no longer falls back to the latest watcher hash, so an edit landing after the confirmation warning (even after `inotifywait` rescans it) is never silently discarded. Reported in omacom/omarchy-plugin-marketplace#15654.
+- **Shared-file swaps preserve POSIX ACLs and detect permission-only changes**: `WRITE_FILE_SCRIPT` now copies mode bits and POSIX ACLs with `cp --attributes-only --preserve=mode` and verifies the permission/ACL fingerprint (`stat` + `getfacl`, falling back to `ls -ld`) after the atomic swap. Concurrent `chmod` or `setfacl` changes during a save are restored and retried instead of silently overwritten. Reported in omacom/omarchy-plugin-marketplace#15654.
+- **Independently enabled global Glassy background is preserved**: switching to a skin without blur now only restores `preBlurBackground` when Barcraft itself recorded `"none"` or `"opaque"` before enabling `glassy`, leaving an independently enabled global Glassy background untouched instead of replacing it with `"opaque"`. Reported in omacom/omarchy-plugin-marketplace#15654.
+
 ## [0.9.1] - 2026-12-04
 
 ### Fixed

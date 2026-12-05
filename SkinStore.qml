@@ -323,6 +323,25 @@ Item {
     job.start()
   }
 
+  // Fresh, uncached raw-byte MD5 of a regular non-symlink file on disk.
+  // Calls done(hash) with a 32-char hex MD5, "missing", or "" on error.
+  function readFileHash(filePath, done) {
+    var job = freshReadProc.createObject(store, {
+      command: ["sh", "-c", OmarchyFiles.READ_FILE_HASH_SCRIPT, "sh", String(filePath || "")],
+      callback: function(status, text) {
+        if (!done) return
+        if (status === "missing") { done("missing"); return }
+        if (status === "ok") { done(SkinParser.sanitizeMd5(String(text || "").trim())); return }
+        done("")
+      }
+    })
+    if (!job) {
+      if (done) done("")
+      return
+    }
+    job.start()
+  }
+
   // Read-modify-write for a file other programs edit too. Reads it fresh,
   // lets `change(current, missing)` return the new text (or null to leave it),
   // and swaps it in atomically, checking the file the swap replaced. If
