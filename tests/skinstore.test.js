@@ -205,8 +205,8 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     persistDebounce: { restart: () => {} },
     persistState: () => { persists++ },
     notice: (key, arg, isError) => { notices.push({ key, arg, isError }) },
-    saveOverwriteArmed: (rawName, screenTarget, expectedHash) => {
-      armedConfirmations.push({ rawName, screenTarget, expectedHash })
+    saveOverwriteArmed: (rawName, screenTarget, expectedHash, expectedDest) => {
+      armedConfirmations.push({ rawName, screenTarget, expectedHash, expectedDest })
     },
     skinRenamed: (oldId, newId) => { renamedEvents.push({ oldId, newId }) },
     store: {
@@ -241,9 +241,10 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
         if (pendingOps) pendingOps.push(exec)
         else exec()
       },
-      removeSkinFiles: (paths, done) => {
+      removeSkinFiles: (paths, done, expectedHashes) => {
         const exec = () => {
-          const code = runRemoveSkins(paths.flatMap(p => [p, P.sanitizeMd5(hashes[p])]))
+          const hasPinned = expectedHashes && typeof expectedHashes === "object"
+          const code = runRemoveSkins(paths.flatMap(p => [p, P.sanitizeMd5(hasPinned ? expectedHashes[p] : hashes[p])]))
           if (code === 0) paths.forEach(p => { delete hashes[p] })
           if (done) done(code === 0, code)
         }
@@ -251,14 +252,17 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
         else exec()
       },
       // Mirrors SkinStore.removeLegacySibling.
-      removeLegacySibling: (p, onKept) => {
+      removeLegacySibling: (p, onKept, expectedHash) => {
         const sibling = ctx.store.legacySiblingPath(p)
-        if (!sibling || !hashes[sibling]) return
+        const hasPinned = expectedHash !== undefined
+        const h = hasPinned ? P.sanitizeMd5(expectedHash) : hashes[sibling]
+        if (!sibling || !h) return
+        const pinnedMap = hasPinned ? { [sibling]: h } : null
         ctx.store.removeSkinFiles([sibling], (ok, code) => {
           if (ok) return
           rescans++
           if ((code === 3 || code === 5) && onKept) onKept()
-        })
+        }, pinnedMap)
       }
     }
   })
@@ -285,7 +289,7 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     "builtinIdTaken", "slugForName", "skinPath", "replaceUserSkin",
     "selectSkin", "selectForScreen", "updateField", "resetTarget", "importText", "undoPaste",
     "exportToml", "copyToml",
-    "saveUserSkin", "renameUserSkin", "deleteUserSkin",
+    "saveUserSkin", "renameUserSkin", "deleteSnapshotFor", "deleteUserSkin",
     "stateJson", "applyState", "_migrateRenamedIds"
   ]
   vm.runInContext("var engine = this;\n" + fns.map(method).join("\n"), ctx)
@@ -1706,7 +1710,7 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
   assert.strictEqual(fallback.ctx.studioButtonPlaced, true)
   assert.strictEqual(fallback.ctx.migrated, true)
   assert.strictEqual(fallback.persistedPayload.bar.barcraft.skin, "editorial")
-  assert.strictEqual(JSON.stringify(fallback.commands), JSON.stringify([["mv", "--backup=numbered", "--", "/tmp/barcraft.toml.migrated", "/tmp/barcraft.toml.migrated.restored"]]))
+  assert.strictEqual(JSON.stringify(fallback.commands), JSON.stringify([["mv", "--backup=numbered", "-T", "--", "/tmp/barcraft.toml.migrated", "/tmp/barcraft.toml.migrated.restored"]]))
 
   // Recovery whose shell.json write never lands keeps .migrated for the next start.
   const fallbackUnverified = runCase({
@@ -1861,6 +1865,323 @@ test("WRITE_FILE_SCRIPT preserves POSIX ACLs and detects permission-only changes
         assert.deepStrictEqual(leftoverTemps(env.userDir), [])
       }
     }
+  } finally {
+    cleanupDir(env.root)
+    fs.rmSync(shim, { recursive: true, force: true })
+  }
+})
+
+test("delete confirmation pins skin and legacy sibling hashes against rescan between clicks", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.userDir, "neon.toml")
+    const legacy = path.join(env.legacyDir, "neon.toml")
+    const v1 = P.serializeToml(P.normalizeSkin({ id: "neon", name: "Neon", height: 34 }, "neon", "user"))
+    const v2 = P.serializeToml(P.normalizeSkin({ id: "neon", name: "Neon", height: 42 }, "neon", "user"))
+    fs.writeFileSync(file, v1, "utf8")
+    fs.writeFileSync(legacy, v1, "utf8")
+
+    const h = loadEngineHarness(env.userDir, env.legacyDir)
+    const skin = Object.assign(P.parseToml(v1, "neon", "user"), { id: "neon", path: file })
+    h.ctx.userSkins = [skin]
+    h.ctx.store.recordHash(file, v1)
+    h.ctx.store.recordHash(legacy, v1)
+
+    // First click captures snapshot.
+    const snap = h.ctx.deleteSnapshotFor("neon")
+    assert.strictEqual(snap.hash, md5(v1))
+    assert.strictEqual(snap.legacyHash, md5(v1))
+
+    // External edit + watcher rescan updates store hashes before second click.
+    fs.writeFileSync(file, v2, "utf8")
+    h.ctx.store.recordHash(file, v2)
+
+    // Second click with the pinned snapshot MUST refuse to delete v2.
+    h.ctx.deleteUserSkin("neon", snap)
+    assert.strictEqual(fs.existsSync(file), true, "newer file edited after delete warning must survive")
+    assert.strictEqual(fs.readFileSync(file, "utf8"), v2)
+    assert.ok(h.notices.some(n => n.key === "status.deleteChangedExternally"))
+
+    // Now test legacy sibling modified between first and second click: primary deletes, legacy is kept.
+    const snap2 = h.ctx.deleteSnapshotFor("neon")
+    fs.writeFileSync(legacy, v2, "utf8")
+    h.ctx.store.recordHash(legacy, v2)
+    h.ctx.deleteUserSkin("neon", snap2)
+    assert.strictEqual(fs.existsSync(file), false)
+    assert.strictEqual(fs.existsSync(legacy), true, "legacy sibling edited after warning must be kept")
+    assert.strictEqual(fs.readFileSync(legacy, "utf8"), v2)
+    assert.ok(h.notices.some(n => n.key === "status.legacyCopyKept"))
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("overwrite confirmation pins destination path and rejects redirected confirmDest", () => {
+  const env = makeTempEnv()
+  try {
+    const file = path.join(env.userDir, "alpha.toml")
+    const v1 = P.serializeToml(P.normalizeSkin({ id: "alpha", name: "Alpha", height: 34 }, "alpha", "user"))
+    fs.writeFileSync(file, v1, "utf8")
+    const h = loadEngineHarness(env.userDir, env.legacyDir)
+    const skin = Object.assign(P.parseToml(v1, "alpha", "user"), { id: "alpha", path: file })
+    h.ctx.userSkins = [skin]
+    h.ctx.store.recordHash(file, v1)
+    h.ctx.customSkin = P.normalizeSkin({ id: "other", name: "Alpha", height: 40 }, "other", "custom")
+    h.ctx.hasCustomDraft = true
+
+    const first = h.ctx.saveUserSkin("Alpha", false, "")
+    assert.strictEqual(first.needsConfirm, true)
+    assert.strictEqual(first.confirmDest, file)
+
+    // Supplying a different confirmDest must re-prompt instead of overwriting.
+    const wrongDest = h.ctx.saveUserSkin("Alpha", true, "", first.confirmHash, path.join(env.userDir, "other.toml"))
+    assert.strictEqual(wrongDest.needsConfirm, true)
+    assert.strictEqual(fs.readFileSync(file, "utf8"), v1)
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("WRITE_FILE_SCRIPT preserves 0600 on rename, rejects 0444 target, keeps hook mode on update, and requires expectOld", () => {
+  const env = makeTempEnv()
+  try {
+    // 1. Cross-name rename preserves 0600 mode (not widened by umask).
+    const src = path.join(env.userDir, "private.toml")
+    const dst = path.join(env.userDir, "private-renamed.toml")
+    const body1 = "[bar-skin]\nname = \"Private\"\nheight = 34\n"
+    const body2 = "[bar-skin]\nname = \"Private Renamed\"\nheight = 34\n"
+    fs.writeFileSync(src, body1, { encoding: "utf8", mode: 0o600 })
+    assert.strictEqual(runWriteFile(dst, body2, { noClobber: true, removeAfter: src, expectOld: md5(body1) }), 0)
+    assert.strictEqual(fs.statSync(dst).mode & 0o777, 0o600, "rename must preserve 0600 mode")
+    assert.strictEqual(fs.existsSync(src), false)
+
+    // 2. removeAfter without expectOld fails closed (exit 1) and leaves old untouched.
+    const dst2 = path.join(env.userDir, "private-renamed-2.toml")
+    assert.strictEqual(runWriteFile(dst2, body1, { noClobber: true, removeAfter: dst }), 1)
+    assert.strictEqual(fs.existsSync(dst), true)
+    assert.strictEqual(fs.existsSync(dst2), false)
+
+    // 3. Updating an existing hook with chmodExec=1 preserves existing 0700 mode instead of widening to 0755.
+    const hook = path.join(env.userDir, "hook.sh")
+    fs.writeFileSync(hook, "#!/bin/sh\necho 1\n", { encoding: "utf8", mode: 0o700 })
+    assert.strictEqual(runWriteFile(hook, "#!/bin/sh\necho 2\n", { expect: md5("#!/bin/sh\necho 1\n"), chmodExec: true }), 0)
+    assert.strictEqual(fs.statSync(hook).mode & 0o777, 0o700, "updating an existing executable must not widen 0700 to 0755")
+
+    // 4. Read-only (0444) target is rejected (exit 3) when running as non-root.
+    if (!process.getuid || process.getuid() !== 0) {
+      const ro = path.join(env.userDir, "locked.toml")
+      fs.writeFileSync(ro, body1, { encoding: "utf8", mode: 0o444 })
+      assert.strictEqual(runWriteFile(ro, body2, { expect: md5(body1) }), 3)
+      assert.strictEqual(fs.readFileSync(ro, "utf8"), body1)
+    }
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("SCAN_SKINS_SCRIPT finds .TOML files and READ_FILE_HASH_SCRIPT enforces size cap", () => {
+  const env = makeTempEnv()
+  try {
+    const upper = path.join(env.userDir, "Upper.TOML")
+    fs.writeFileSync(upper, "[bar-skin]\nname = \"Upper\"\nheight = 34\n", "utf8")
+    const scan = spawnSync("sh", ["-c", P.SCAN_SKINS_SCRIPT, "sh", "20", env.userDir, env.legacyDir], { encoding: "utf8" })
+    assert.strictEqual(scan.status, 0)
+    const parsed = JSON.parse(scan.stdout)
+    assert.ok(parsed.rows.some(r => r.path === upper), "scanner should include .TOML files")
+
+    const huge = path.join(env.userDir, "huge.bin")
+    fs.writeFileSync(huge, Buffer.alloc(P.MAX_READ_FILE_BYTES + 16, 65))
+    const hashRes = spawnSync("sh", ["-c", P.READ_FILE_HASH_SCRIPT, "sh", huge], { encoding: "utf8" })
+    assert.strictEqual(hashRes.status, 4, "READ_FILE_HASH_SCRIPT must reject files above MAX_READ_FILE_BYTES")
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("clipboard byte-limit check rejects 32.8 KiB multi-byte payload with exit 3", () => {
+  const payload = "[bar-skin]\nname = \"" + "€".repeat(11000) + "\"\nheight = 40\n"
+  assert.ok(Buffer.byteLength(payload, "utf8") > 32768)
+  assert.ok(payload.length < 32768)
+  const r = spawnSync("sh", ["-c",
+    "t=$(mktemp) || exit 1; trap 'rm -f -- \"$t\"' EXIT; " +
+    "head -c 32769 > \"$t\"; " +
+    "[ \"$(wc -c < \"$t\")\" -le 32768 ] || exit 3; " +
+    "cat -- \"$t\""
+  ], { input: payload, encoding: "utf8" })
+  assert.strictEqual(r.status, 3)
+  assert.strictEqual(r.stdout, "")
+})
+
+test("WRITE_FILE_SCRIPT and READ_FILE_HASH_SCRIPT handle backslash/newline paths and directory destinations safely", () => {
+  const env = makeTempEnv()
+  try {
+    const v1 = "v1\n", v2 = "v2\n"
+    // 1. Filename containing backslash and newline round-trips through create, hash read, and atomic update.
+    const weird = path.join(env.userDir, "weird\\name\nfile.toml")
+    assert.strictEqual(runWriteFile(weird, v1, { noClobber: true }), 0)
+    const hr = spawnSync("sh", ["-c", P.READ_FILE_HASH_SCRIPT, "sh", weird], { encoding: "utf8" })
+    assert.strictEqual(hr.status, 0)
+    assert.strictEqual(hr.stdout.trim(), md5(v1))
+    assert.strictEqual(runWriteFile(weird, v2, { expect: md5(v1) }), 0)
+    assert.strictEqual(fs.readFileSync(weird, "utf8"), v2)
+
+    // 2. Trailing newline in parent directory writes inside that exact directory, never a trimmed sibling.
+    const nlParent = path.join(env.root, "parent-nl\n")
+    fs.mkdirSync(nlParent)
+    const nlFile = path.join(nlParent, "skin.toml")
+    assert.strictEqual(runWriteFile(nlFile, v1, { noClobber: true }), 0)
+    assert.strictEqual(fs.readFileSync(nlFile, "utf8"), v1)
+    assert.strictEqual(fs.existsSync(path.join(env.root, "parent-nl", "skin.toml")), false)
+
+    // 3. Directory at destination fails closed and never links a temp file inside the directory.
+    const dirDest = path.join(env.userDir, "dir-dest")
+    fs.mkdirSync(dirDest)
+    assert.strictEqual(runWriteFile(dirDest, v1, { expect: "missing" }), 3)
+    assert.strictEqual(runWriteFile(dirDest, v1, { noClobber: true }), 2)
+    assert.deepStrictEqual(fs.readdirSync(dirDest), [])
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("delete and rename preserve a divergent hidden legacy skin instead of deleting it", () => {
+  const env = makeTempEnv()
+  try {
+    const primary = path.join(env.userDir, "neon.toml")
+    const legacy = path.join(env.legacyDir, "neon.toml")
+    const vNew = P.serializeToml(P.normalizeSkin({ id: "neon", name: "Neon", height: 34 }, "neon", "user"))
+    const vOld = P.serializeToml(P.normalizeSkin({ id: "neon", name: "Neon", height: 48 }, "neon", "user"))
+    fs.writeFileSync(primary, vNew, "utf8")
+    fs.writeFileSync(legacy, vOld, "utf8")
+
+    const h = loadEngineHarness(env.userDir, env.legacyDir)
+    const skin = Object.assign(P.parseToml(vNew, "neon", "user"), { id: "neon", path: primary })
+    h.ctx.userSkins = [skin]
+    h.ctx.store.recordHash(primary, vNew)
+    h.ctx.store.recordHash(legacy, vOld)
+
+    // Delete removes only the visible skin and preserves the divergent legacy file.
+    const snap = h.ctx.deleteSnapshotFor("neon")
+    h.ctx.deleteUserSkin("neon", snap)
+    assert.strictEqual(fs.existsSync(primary), false)
+    assert.strictEqual(fs.existsSync(legacy), true, "divergent hidden legacy skin must be preserved")
+    assert.strictEqual(fs.readFileSync(legacy, "utf8"), vOld)
+    assert.ok(h.notices.some(n => n.key === "status.legacyCopyKept"))
+
+    // Rename also preserves a divergent legacy sibling.
+    fs.writeFileSync(primary, vNew, "utf8")
+    h.ctx.userSkins = [skin]
+    h.ctx.store.recordHash(primary, vNew)
+    h.ctx.store.recordHash(legacy, vOld)
+    const beforeNotices = h.notices.length
+    h.ctx.renameUserSkin("neon", "Neon Two")
+    assert.strictEqual(fs.existsSync(path.join(env.userDir, "neon-two.toml")), true)
+    assert.strictEqual(fs.existsSync(legacy), true, "divergent hidden legacy skin must be preserved on rename")
+    assert.strictEqual(fs.readFileSync(legacy, "utf8"), vOld)
+    assert.ok(h.notices.slice(beforeNotices).some(n => n.key === "status.legacyCopyKept"))
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("cross-name rename aborts and rolls back if old file permissions change concurrently", () => {
+  const env = makeTempEnv()
+  const shim = fs.mkdtempSync(path.join(os.tmpdir(), "barcraft-ren-perm-"))
+  try {
+    const oldFile = path.join(env.userDir, "old.toml")
+    const newFile = path.join(env.userDir, "new.toml")
+    const v1 = "[bar-skin]\nname = \"Old\"\nheight = 34\n"
+    const v2 = "[bar-skin]\nname = \"New\"\nheight = 34\n"
+    fs.writeFileSync(oldFile, v1, { encoding: "utf8", mode: 0o640 })
+
+    // Shim `ln` to chmod oldFile 0640 -> 0600 right after newFile is linked, before `take` runs.
+    const realLn = spawnSync("sh", ["-c", "command -v ln"], { encoding: "utf8" }).stdout.trim()
+    const marker = path.join(shim, "did-chmod")
+    fs.writeFileSync(path.join(shim, "ln"),
+      "#!/bin/sh\n" +
+      "\"" + realLn + "\" \"$@\"; rc=$?\n" +
+      "if [ \"$rc\" = 0 ] && [ ! -e \"" + marker + "\" ]; then\n" +
+      "  : > \"" + marker + "\"\n" +
+      "  chmod 0600 -- \"" + oldFile + "\"\n" +
+      "fi\n" +
+      "exit $rc\n",
+      { mode: 0o755 })
+
+    const r = runWriteFile(newFile, v2, {
+      noClobber: true,
+      removeAfter: oldFile,
+      expectOld: md5(v1),
+      env: Object.assign({}, process.env, { PATH: shim + ":" + process.env.PATH })
+    })
+    assert.strictEqual(r, 3, "concurrent permission change on old file during rename must exit 3")
+    assert.strictEqual(fs.existsSync(oldFile), true, "old file must be restored")
+    assert.strictEqual(fs.statSync(oldFile).mode & 0o777, 0o600, "new 0600 mode on old file must be preserved")
+    assert.strictEqual(fs.existsSync(newFile), false, "destination must be rolled back")
+  } finally {
+    cleanupDir(env.root)
+    fs.rmSync(shim, { recursive: true, force: true })
+  }
+})
+
+test("clipboard transfer fails closed (exit 4) when producer exits non-zero after partial valid TOML", () => {
+  const r = spawnSync("bash", ["-c",
+    "t=$(mktemp) || exit 1; trap 'rm -f -- \"$t\"' EXIT; " +
+    "( printf '[bar-skin]\\nheight = 40\\n'; exit 124 ) | head -c 32769 > \"$t\"; " +
+    "ps=(\"${PIPESTATUS[@]}\"); " +
+    "[ \"${ps[1]}\" -eq 0 ] || exit 1; " +
+    "if [ \"$(wc -c < \"$t\")\" -gt 32768 ]; then exit 3; fi; " +
+    "[ \"${ps[0]}\" -eq 0 ] || exit 4; " +
+    "cat -- \"$t\""
+  ], { encoding: "utf8" })
+  assert.strictEqual(r.status, 4)
+  assert.strictEqual(r.stdout, "")
+})
+
+test("batch REMOVE_SKIN_FILES_SCRIPT preserves conflict exit 3 even when a later file removes cleanly", () => {
+  const env = makeTempEnv()
+  try {
+    const f1 = path.join(env.userDir, "one.toml")
+    const f2 = path.join(env.userDir, "two.toml")
+    fs.writeFileSync(f1, "changed\n", "utf8")
+    fs.writeFileSync(f2, "same\n", "utf8")
+    const rc = runRemoveSkins([f1, md5("original\n"), f2, md5("same\n")])
+    assert.strictEqual(rc, 3, "conflict on first file must not be overwritten by clean delete of second")
+    assert.strictEqual(fs.existsSync(f1), true)
+    assert.strictEqual(fs.existsSync(f2), false)
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("cross-name rename keeps destination private (0600) until source permissions are verified", () => {
+  const env = makeTempEnv()
+  const shim = fs.mkdtempSync(path.join(os.tmpdir(), "barcraft-stage-priv-"))
+  try {
+    const source = path.join(env.userDir, "old.toml")
+    const dest = path.join(env.userDir, "new.toml")
+    const obs = path.join(env.root, "observed-mode")
+    const realLn = spawnSync("sh", ["-c", "command -v ln"], { encoding: "utf8" }).stdout.trim()
+    fs.writeFileSync(source, "original\n", { encoding: "utf8", mode: 0o644 })
+    fs.chmodSync(source, 0o644)
+    fs.writeFileSync(path.join(shim, "ln"),
+      "#!/bin/sh\n" +
+      "chmod 0600 -- \"" + source + "\"\n" +
+      "\"" + realLn + "\" \"$@\"; rc=$?\n" +
+      "if [ \"$rc\" = 0 ] && [ -f \"" + dest + "\" ] && [ ! -e \"" + obs + "\" ]; then\n" +
+      "  stat -c %a -- \"" + dest + "\" > \"" + obs + "\"\n" +
+      "fi\n" +
+      "exit $rc\n",
+      { mode: 0o755 })
+    const rc = runWriteFile(dest, "new\n", {
+      noClobber: true,
+      removeAfter: source,
+      expectOld: md5("original\n"),
+      env: Object.assign({}, process.env, { PATH: shim + ":" + process.env.PATH })
+    })
+    assert.strictEqual(rc, 3)
+    assert.strictEqual(fs.readFileSync(obs, "utf8").trim(), "600", "destination must never be briefly published at 0644")
+    assert.strictEqual(fs.statSync(source).mode & 0o777, 0o600)
+    assert.strictEqual(fs.existsSync(dest), false)
   } finally {
     cleanupDir(env.root)
     fs.rmSync(shim, { recursive: true, force: true })

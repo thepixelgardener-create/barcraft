@@ -1421,4 +1421,119 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
   assert.strictEqual(calls.length, before)
 })
 
+test("slugify and library scan: leading underscore, .TOML case, and newline parent dirs", () => {
+  assert.strictEqual(P.slugify("_Pastel"), "pastel")
+  assert.strictEqual(P.slugify("___"), "custom-skin")
+  assert.strictEqual(P.isSafeSkinPath("/skins/" + P.slugify("_Pastel") + ".toml", ["/skins"]), true)
+
+  const nlDir = "/tmp/parent\nline/skins"
+  const body = "[bar-skin]\nname = \"Case Test\"\nheight = 36\n"
+  const lib = P.parseSkinLibraryDetailed([
+    { path: nlDir + "/CaseOne.TOML", text: body },
+    { path: nlDir + "/CaseTwo.toml", text: body }
+  ], [nlDir], [])
+  assert.deepStrictEqual(lib.skins.map(s => s.id), ["caseone", "casetwo"])
+})
+
+test("parser strictness: rejects invalid TOML escapes and mismatched theme color quotes", () => {
+  const badEsc = P.inspectToml("[bar-skin]\nname = \"bad\\qescape\"\nheight = 34\n", "bad", "user")
+  assert.ok(badEsc.errors.length > 0, "unsupported escape should report a syntax error")
+
+  const themeRaw = "background = \"#112233'\nforeground = \"#aabbcc\" trailing\naccent = \"#123456\" # ok\n"
+  const palette = P.parseThemeColorsToml(themeRaw)
+  const map = P.themeColorMap(themeRaw)
+  assert.strictEqual(palette.length, 1)
+  assert.strictEqual(palette[0].key, "accent")
+  assert.strictEqual(map.background, undefined)
+  assert.strictEqual(map.foreground, undefined)
+  assert.strictEqual(map.accent, "#123456")
+})
+
+test("wrong-shaped JSON objects do not throw in stateFromJson or parseRemoteManifestVersion", () => {
+  const poisoned = Object.create(null)
+  poisoned.toString = null
+  const st = P.stateFromJson({
+    skin: poisoned,
+    preBlurBackground: poisoned,
+    monitors: { "DP-1": poisoned },
+    draft: { preset: poisoned, height: 36 },
+    draftBaseHash: poisoned,
+    monitorDrafts: { "DP-1": { height: 34 } },
+    monitorDraftBaseHashes: { "DP-1": poisoned }
+  })
+  assert.strictEqual(st.activeSkinId, "floating")
+  assert.strictEqual(st.preBlurBackground, "")
+  assert.deepStrictEqual(st.monitors, {})
+  assert.strictEqual(st.draftBaseHash, "")
+
+  assert.strictEqual(P.parseRemoteManifestVersion(JSON.stringify({ id: { bad: 1 }, version: "1.0.0" })), "")
+  assert.strictEqual(P.parseRemoteManifestVersion(JSON.stringify({ id: "thepixelgardener.barcraft", version: { bad: 1 } })), "")
+  assert.strictEqual(P.parseRemoteManifestVersion("null"), "")
+})
+
+test("applyMenuBlock ignores fence markers inside JSONC block comments", () => {
+  const input = "{\n  /*\n  // barcraft:begin\n  keep-me-inside-comment\n  // barcraft:end\n  */\n  \"A\": \"b\"\n}\n"
+  const out = P.applyMenuBlock(input, [["Barcraft", "cmd"]])
+  assert.ok(out.indexOf("keep-me-inside-comment") !== -1, "content inside block comment must be preserved")
+  assert.ok(out.indexOf("\"Barcraft\": \"cmd\"") !== -1, "real menu block should still be appended")
+})
+
+test("updateHookScript is self-contained data-only and never executes checkout scripts", () => {
+  const crypto = require("crypto")
+  const md5 = s => crypto.createHash("md5").update(String(s), "utf8").digest("hex")
+  const hook = P.updateHookScript("/home/user/.config/omarchy/plugins/barcraft", "Omarchy updated its bar.", md5)
+  assert.strictEqual(hook.indexOf("sync-upstream.sh"), -1, "hook must not execute checkout scripts")
+  assert.ok(hook.indexOf("cmp -s --") !== -1, "hook must compare upstream base files as data")
+  assert.strictEqual(P.isPristineUpdateHook(hook, md5, []), true)
+  const legacy = P.legacyUpdateHookScripts("/home/user/.config/omarchy/plugins/barcraft")
+  assert.ok(legacy.some(s => s.indexOf("sync-upstream.sh") !== -1), "legacy hooks remain recognized for upgrade")
+})
+
+test("applyBarIconOverrides preserves user comments mentioning barcraft, multiline strings, and quoted keys", () => {
+  const src = [
+    "[theme]",
+    "note = \"\"\"",
+    "[bar] # barcraft",
+    "icon-size = 12 # barcraft",
+    "\"\"\"",
+    "",
+    "[bar]",
+    "icon-size = 14 # barcraft note from user",
+    "\"icon-slot\" = 30",
+    ""
+  ].join("\n")
+  const scaled = P.applyBarIconOverrides(src, 1.25)
+  assert.ok(scaled.indexOf("icon-size = 14 # barcraft note from user") !== -1, "user line with barcraft comment must stay")
+  assert.ok(scaled.indexOf("\"icon-slot\" = 30") !== -1, "quoted user key must stay")
+  assert.strictEqual((scaled.match(/^icon-size\s*=/gm) || []).length, 2, "must not duplicate user icon-size (1 in multiline + 1 user)")
+  assert.strictEqual((scaled.match(/^icon-slot\s*=/gm) || []).length, 0, "must not duplicate quoted user icon-slot")
+  assert.strictEqual(P.applyBarIconOverrides(scaled, 1.0), src, "resetting to 1.0 must restore original file verbatim")
+})
+
+test("applyBarIconOverrides handles quoted TOML table headers without duplicating [bar] or touching other tables", () => {
+  const quotedBar = "[\"bar\"]\nother = 1\n"
+  const scaledBar = P.applyBarIconOverrides(quotedBar, 1.25)
+  assert.strictEqual((scaledBar.match(/^\s*\[.*bar.*\]/gm) || []).length, 1, "must not duplicate [\"bar\"]")
+  assert.strictEqual(P.applyBarIconOverrides(scaledBar, 1.0), quotedBar)
+
+  const quotedOther = "[bar]\nicon-size = 12 # barcraft\n\n[\"other\"]\nicon-size = 18 # barcraft\n"
+  const resetOther = P.applyBarIconOverrides(quotedOther, 1.0)
+  assert.ok(resetOther.indexOf("[\"other\"]\nicon-size = 18 # barcraft") !== -1, "quoted non-bar table must be untouched")
+})
+
+test("stateFromJson survives non-primitive objects in draft and preference fields", () => {
+  const obj = Object.create(null)
+  const st = P.stateFromJson({
+    autohideDelay: obj,
+    autohideWhen: obj,
+    draft: {
+      id: obj, name: obj, description: obj,
+      mode: obj, art: obj, border: obj, visibility: obj,
+      height: obj, contrast: obj, background: obj, customBackground: obj
+    }
+  })
+  assert.ok(st.draft && st.draft.mode === "floating")
+  assert.strictEqual(st.prefs.autohideWhen, "always")
+})
+
 console.log("SkinParser: " + passed + " tests passed")

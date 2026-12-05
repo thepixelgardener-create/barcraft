@@ -240,4 +240,37 @@ test("placeStudioButton: the stock layout is only read when bar.layout is missin
   assert.deepStrictEqual(missing.bar.layout.right.map(e => e.id), ["omarchy.power", "thepixelgardener.barcraft"])
 })
 
+test("entrySettings: returns null-prototype object and drops prototype/inherited keys", () => {
+  const proto = { inherited: "bad" }
+  const entry = Object.create(proto)
+  entry.id = "custom.test"
+  entry.text = "ok"
+  entry["constructor"] = "bad"
+  entry["prototype"] = "bad"
+  const settings = M.entrySettings(entry)
+  assert.strictEqual(Object.getPrototypeOf(settings), null)
+  assert.strictEqual(settings.text, "ok")
+  assert.strictEqual(settings.id, undefined)
+  assert.strictEqual(settings.inherited, undefined)
+  assert.strictEqual(settings.constructor, undefined)
+  assert.strictEqual(settings.prototype, undefined)
+})
+
+test("parseCutouts: rejects null, non-object rows, and non-finite dimensions", () => {
+  const payload = JSON.stringify({
+    panels: [
+      null,
+      "bad",
+      { connector: "eDP", width: 1e309, height: 1000, top: 32 },
+      { connector: "eDP", width: "Infinity", height: 1000, top: 32 },
+      { connector: "eDP", width: 2560, height: 1600, top: 48 }
+    ]
+  })
+  const cutouts = M.parseCutouts(payload)
+  assert.strictEqual(cutouts.length, 1)
+  assert.strictEqual(cutouts[0].width, 2560)
+  assert.strictEqual(cutouts[0].top, 48)
+  assert.deepStrictEqual(M.parseCutouts("null"), [])
+})
+
 console.log("BarModel: " + passed + " tests passed")

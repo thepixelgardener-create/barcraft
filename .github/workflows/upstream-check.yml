@@ -35,10 +35,14 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf "$tmp"' EXIT
 
+          upstream_sha="$(gh api 'repos/omacom/omarchy/commits?sha=quattro&path=shell/plugins/bar&per_page=1' --jq '.[0].sha // ""')"
+          [[ "$upstream_sha" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid upstream commit SHA: $upstream_sha" >&2; exit 1; }
+          upstream_msg="$(gh api "repos/omacom/omarchy/commits/${upstream_sha}" --jq '.commit.message | split("\n")[0] // ""')"
+
           changed=()
           for f in Bar.qml BarModel.js; do
-            curl -fsSL \
-              "https://raw.githubusercontent.com/omacom/omarchy/quattro/shell/plugins/bar/$f" \
+            curl -q -fsSL \
+              "https://raw.githubusercontent.com/omacom/omarchy/${upstream_sha}/shell/plugins/bar/$f" \
               -o "$tmp/$f"
             if ! cmp -s "upstream/$f.orig" "$tmp/$f"; then
               changed+=("$f")
@@ -47,12 +51,10 @@ jobs:
 
           if (( ${#changed[@]} == 0 )); then
             echo "changed=false" >> "$GITHUB_OUTPUT"
-            echo "Barcraft upstream base matches omacom/omarchy (quattro)."
+            echo "Barcraft upstream base matches omacom/omarchy (${upstream_sha:0:7})."
             exit 0
           fi
 
-          upstream_sha="$(gh api 'repos/omacom/omarchy/commits?sha=quattro&path=shell/plugins/bar&per_page=1' --jq '.[0].sha // "unknown"')"
-          upstream_msg="$(gh api 'repos/omacom/omarchy/commits?sha=quattro&path=shell/plugins/bar&per_page=1' --jq '.[0].commit.message | split("\n")[0] // ""')"
           last_sync="$(cat upstream/VERSION 2>/dev/null || echo unknown)"
 
           echo "changed=true" >> "$GITHUB_OUTPUT"
@@ -62,7 +64,7 @@ jobs:
           echo "msg=$upstream_msg" >> "$GITHUB_OUTPUT"
           echo "last_sync=$last_sync" >> "$GITHUB_OUTPUT"
 
-          echo "Upstream changed: ${changed[*]} (commit ${upstream_sha:0:7}: $upstream_msg)"
+          echo "Upstream changed: ${changed[*]} (commit ${upstream_sha:0:7})"
 
   report-issue:
     name: Open or update tracking issue
@@ -93,11 +95,13 @@ jobs:
 
           existing="$(gh issue list --state open --label upstream --json number,body --jq '.[0] // empty')"
 
+          safe_msg="$(printf '%s' "$UPSTREAM_MSG" | tr -d '\r\n`' | sed 's/@/at /g')"
+
           body="$(cat <<EOF
           Upstream \`omacom/omarchy\` (\`quattro\`) modified the stock bar plugin since Barcraft's last sync (\`${LAST_SYNC}\`).
 
           - **Changed files:** \`${CHANGED_FILES}\`
-          - **Latest upstream commit:** [\`${UPSTREAM_SHORT}\`](https://github.com/omacom/omarchy/commit/${UPSTREAM_SHA}) — ${UPSTREAM_MSG}
+          - **Latest upstream commit:** [\`${UPSTREAM_SHORT}\`](https://github.com/omacom/omarchy/commit/${UPSTREAM_SHA}) — \`${safe_msg}\`
 
           ### How to sync
           \`\`\`bash

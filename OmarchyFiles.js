@@ -39,7 +39,8 @@
 // .barcraft.XXXXXX file beside the target: nothing is deleted.
 var FILE_GUARDS =
   "md5() { md5sum | cut -d' ' -f1; }; " +
-  "has() { [ -n \"$2\" ] && [ ! -L \"$1\" ] && [ -f \"$1\" ] && [ \"$(md5 < \"$1\")\" = \"$2\" ]; }; " +
+  "md5f() { if command -v timeout >/dev/null 2>&1; then timeout -s KILL 5 md5sum -- \"$1\" 2>/dev/null; else md5sum -- \"$1\" 2>/dev/null; fi | sed 's/^\\\\//; s/ .*//'; }; " +
+  "has() { [ -n \"$2\" ] && [ ! -L \"$1\" ] && [ -f \"$1\" ] && [ \"$(md5f \"$1\")\" = \"$2\" ]; }; " +
   "held() { " +
   "  ino=$(stat -c %i -- \"$1\" 2>/dev/null) || return 1; " +
   "  if grep -qs '^ino:' /proc/$$/fdinfo/0 /proc/$$/fdinfo/1 /proc/$$/fdinfo/2; then " +
@@ -55,20 +56,52 @@ var FILE_GUARDS =
   "  done; " +
   "  return 1; " +
   "}; " +
+  "perm() { " +
+  "  pm=$(stat -c '%u:%g:%a' -- \"$1\" 2>/dev/null) || return 1; " +
+  "  if command -v getfacl >/dev/null 2>&1; then " +
+  "    pa=$(getfacl --omit-header --numeric -- \"$1\" 2>/dev/null) || return 1; " +
+  "  else " +
+  "    pa=$(ls -ld -- \"$1\" 2>/dev/null | cut -d' ' -f1); " +
+  "    [ -n \"$pa\" ] || return 1; " +
+  "    case $pa in *+) return 1 ;; esac; " +
+  "  fi; " +
+  "  printf '%s|%s\\n' \"$pm\" \"$pa\"; " +
+  "}; " +
+  "copy_meta() { " +
+  "  cp --attributes-only --preserve=mode -- \"$1\" \"$2\" 2>/dev/null || return 1; " +
+  "  og=$(stat -c '%g' -- \"$1\" 2>/dev/null) || return 1; " +
+  "  tg=$(stat -c '%g' -- \"$2\" 2>/dev/null) || return 1; " +
+  "  if [ \"$og\" != \"$tg\" ]; then chgrp -- \"$og\" \"$2\" 2>/dev/null || return 1; fi; " +
+  "  return 0; " +
+  "}; " +
   "take() { " +
   "  [ -e \"$1\" ] || [ -L \"$1\" ] || return 2; " +
   "  [ ! -L \"$1\" ] && [ -f \"$1\" ] || return 3; " +
-  "  aside=$(mktemp \"$(dirname -- \"$1\")/.barcraft.XXXXXX\") || return 1; " +
+  "  case $1 in */*) td=${1%/*}; [ -n \"$td\" ] || td=/ ;; *) td=. ;; esac; " +
+  "  aside=$(mktemp \"$td/.barcraft.XXXXXX\") || return 1; " +
   "  trap '' HUP INT TERM; " +
   "  if ! mv -fT -- \"$1\" \"$aside\" 2>/dev/null; then " +
   "    rm -f -- \"$aside\"; " +
+  "    trap - HUP INT TERM; " +
   "    [ -e \"$1\" ] || [ -L \"$1\" ] || return 2; " +
   "    [ ! -L \"$1\" ] && [ -f \"$1\" ] && return 1; " +
   "    return 3; " +
   "  fi; " +
-  "  if ! held \"$aside\" && has \"$aside\" \"$2\"; then rm -f -- \"$aside\"; return 0; fi; " +
-  "  ln -P -- \"$aside\" \"$1\" 2>/dev/null || return 5; " +
+  "  if ! held \"$aside\" && has \"$aside\" \"$2\" && { [ -z \"$3\" ] || [ \"$(perm \"$aside\")\" = \"$3\" ]; }; then " +
+  "    if [ -n \"$4\" ]; then " +
+  "      if ! copy_meta \"$aside\" \"$4\"; then " +
+  "        ln -P -T -- \"$aside\" \"$1\" 2>/dev/null || { trap - HUP INT TERM; return 5; }; " +
+  "        rm -f -- \"$aside\"; trap - HUP INT TERM; return 1; " +
+  "      fi; " +
+  "    fi; " +
+  "    rm -f -- \"$aside\"; trc=$?; " +
+  "    trap - HUP INT TERM; " +
+  "    [ \"$trc\" = 0 ] && [ ! -e \"$aside\" ] && [ ! -L \"$aside\" ] || return 1; " +
+  "    return 0; " +
+  "  fi; " +
+  "  ln -P -T -- \"$aside\" \"$1\" 2>/dev/null || { trap - HUP INT TERM; return 5; }; " +
   "  rm -f -- \"$aside\"; " +
+  "  trap - HUP INT TERM; " +
   "  return 3; " +
   "}; "
 
@@ -88,15 +121,6 @@ var WRITE_FILE_SCRIPT =
   "dest=$1; want=$2; noclobber=$3; mkexec=$4; old=$5; expect=$6; expect_old=$7; " +
   FILE_GUARDS +
   "swap() { mv -f --exchange -T -- \"$tmp\" \"$dest\" 2>/dev/null; }; " +
-  "perm() { " +
-  "  pm=$(stat -c '%a' -- \"$1\" 2>/dev/null) || return 1; " +
-  "  if command -v getfacl >/dev/null 2>&1; then " +
-  "    pa=$(getfacl --omit-header --numeric -- \"$1\" 2>/dev/null); " +
-  "  else " +
-  "    pa=$(ls -ld -- \"$1\" 2>/dev/null | cut -d' ' -f1); " +
-  "  fi; " +
-  "  printf '%s|%s\\n' \"$pm\" \"$pa\"; " +
-  "}; " +
   // Undoes a noClobber write whose old file can't go, removing the new file
   // only while it is still exactly what Barcraft wrote.
   "rollback() { " +
@@ -108,28 +132,40 @@ var WRITE_FILE_SCRIPT =
   "}; " +
   "[ -n \"$dest\" ] && [ ! -L \"$dest\" ] || exit 1; " +
   "if [ \"$noclobber\" = 1 ] && [ -e \"$dest\" ]; then exit 2; fi; " +
-  "if [ -n \"$old\" ] && [ \"$old\" != \"$dest\" ] && [ -n \"$expect_old\" ]; then " +
+  "if [ -n \"$old\" ] && [ \"$old\" != \"$dest\" ]; then " +
+  "  [ -n \"$expect_old\" ] || exit 1; " +
   "  has \"$old\" \"$expect_old\" || exit 3; " +
   "fi; " +
-  "dir=$(dirname -- \"$dest\"); " +
+  "if [ -n \"$expect\" ] && [ \"$expect\" != missing ]; then " +
+  "  if [ -e \"$dest\" ] || [ -L \"$dest\" ]; then " +
+  "    [ ! -L \"$dest\" ] && [ -f \"$dest\" ] && [ -w \"$dest\" ] && [ -O \"$dest\" ] || exit 3; " +
+  "  fi; " +
+  "fi; " +
+  "case $dest in */*) dir=${dest%/*}; [ -n \"$dir\" ] || dir=/ ;; *) dir=. ;; esac; " +
   "mkdir -p -- \"$dir\" || exit 1; " +
   "tmp=$(mktemp \"$dir/.barcraft.XXXXXX\") || exit 1; " +
   "trap 'rm -f -- \"$tmp\"' EXIT; " +
   "cat > \"$tmp\" || exit 1; " +
   "[ \"$(md5 < \"$tmp\")\" = \"$want\" ] || exit 1; " +
-  "orig_perm=; " +
+  "orig_perm=; old_perm=; " +
   "if [ ! -L \"$dest\" ] && [ -f \"$dest\" ]; then " +
-  "  cp --attributes-only --preserve=mode -- \"$dest\" \"$tmp\" || exit 1; " +
+  "  copy_meta \"$dest\" \"$tmp\" || exit 1; " +
   "  orig_perm=$(perm \"$tmp\") || exit 1; " +
+  "elif [ -n \"$old\" ] && [ \"$old\" != \"$dest\" ] && [ ! -L \"$old\" ] && [ -f \"$old\" ]; then " +
+  // Keep $tmp private (0600 from mktemp) until $old is taken aside and verified
+  // so a concurrent chmod 0600 on $old can never briefly expose $dest with
+  // broader permissions; take() applies $aside's verified metadata to $dest.
+  "  old_perm=$(perm \"$old\") || exit 1; " +
   "else m=$(umask); chmod \"$(printf '%o' $(( 0666 & ~m )))\" -- \"$tmp\" || exit 1; fi; " +
-  "if [ \"$mkexec\" = 1 ]; then chmod 0755 -- \"$tmp\" || exit 1; fi; " +
+  "if [ \"$mkexec\" = 1 ] && [ -z \"$orig_perm\" ]; then chmod 0755 -- \"$tmp\" || exit 1; fi; " +
   "tmp_perm=$(perm \"$tmp\") || exit 1; " +
-  "if [ \"$expect\" = missing ]; then ln -- \"$tmp\" \"$dest\" 2>/dev/null || exit 3; " +
-  "elif [ \"$noclobber\" = 1 ]; then ln -- \"$tmp\" \"$dest\" 2>/dev/null || exit 2; " +
+  "if [ \"$expect\" = missing ]; then ln -T -- \"$tmp\" \"$dest\" 2>/dev/null || exit 3; " +
+  "elif [ \"$noclobber\" = 1 ]; then ln -T -- \"$tmp\" \"$dest\" 2>/dev/null || exit 2; " +
   "elif [ -n \"$expect\" ]; then " +
   "  [ -n \"$orig_perm\" ] && has \"$dest\" \"$expect\" || exit 3; " +
   "  trap '' HUP INT TERM; " +
   "  if ! swap; then " +
+  "    trap - HUP INT TERM; " +
   "    [ -e \"$dest\" ] || [ -L \"$dest\" ] || exit 3; " +
   "    exit 6; " +
   "  fi; " +
@@ -140,30 +176,27 @@ var WRITE_FILE_SCRIPT =
   "    if swap; then " +
   // $tmp is now the copy that sat at $dest for a moment. It goes only while
   // it is still exactly Barcraft's and nobody is writing into it.
-  "      if ! held \"$tmp\" && has \"$tmp\" \"$want\" && [ \"$(perm \"$tmp\")\" = \"$tmp_perm\" ]; then rm -f -- \"$tmp\"; exit 3; fi; " +
+  "      if ! held \"$tmp\" && has \"$tmp\" \"$want\" && [ \"$(perm \"$tmp\")\" = \"$tmp_perm\" ]; then rm -f -- \"$tmp\"; trap - HUP INT TERM; exit 3; fi; " +
   // Something newer reached that copy (a save, or an editor that opened it):
   // it goes back in place, and the save before it is kept beside it.
   "      swap; " +
+  "      trap - HUP INT TERM; " +
   "      exit 5; " +
   "    fi; " +
-  "    if [ ! -e \"$dest\" ] && [ ! -L \"$dest\" ] && ln -P -- \"$tmp\" \"$dest\" 2>/dev/null; then rm -f -- \"$tmp\"; exit 3; fi; " +
+  "    if [ ! -e \"$dest\" ] && [ ! -L \"$dest\" ] && ln -P -T -- \"$tmp\" \"$dest\" 2>/dev/null; then rm -f -- \"$tmp\"; trap - HUP INT TERM; exit 3; fi; " +
+  "    trap - HUP INT TERM; " +
   "    exit 5; " +
   "  fi; " +
   "else " +
   "  exit 1; " +
   "fi; " +
-  "rm -f -- \"$tmp\"; trap - EXIT; " +
+  "rm -f -- \"$tmp\"; trap - EXIT; trap - HUP INT TERM; " +
   // Another save that replaced ours right after the swap is the newer one.
   "has \"$dest\" \"$want\" || { [ -n \"$expect\" ] && exit 3; exit 1; }; " +
   "if [ -n \"$old\" ] && [ \"$old\" != \"$dest\" ]; then " +
   "  if [ -L \"$old\" ] || { [ -e \"$old\" ] && [ ! -f \"$old\" ]; }; then rollback 1; fi; " +
-  "  if [ -n \"$expect_old\" ]; then " +
-  "    take \"$old\" \"$expect_old\"; " +
-  "    case $? in 0) ;; 1) rollback 1 ;; 5) rollback 5 ;; *) rollback 3 ;; esac; " +
-  "  elif [ -f \"$old\" ]; then " +
-  "    rm -- \"$old\" 2>/dev/null; " +
-  "    if [ -e \"$old\" ]; then rollback 1; fi; " +
-  "  fi; " +
+  "  take \"$old\" \"$expect_old\" \"$old_perm\" \"$dest\"; " +
+  "  case $? in 0) ;; 1) rollback 1 ;; 5) rollback 5 ;; *) rollback 3 ;; esac; " +
   "fi"
 
 // Removes skin files given as PATH MD5 pairs, each only while it is still the
@@ -224,7 +257,10 @@ var READ_FILE_HASH_SCRIPT =
   "[ -n \"$p\" ] || exit 4; " +
   "if [ ! -e \"$p\" ] && [ ! -L \"$p\" ]; then exit 3; fi; " +
   "[ ! -L \"$p\" ] && [ -f \"$p\" ] && [ -r \"$p\" ] || exit 4; " +
-  "md5sum < \"$p\" | cut -d' ' -f1"
+  "size=$(stat -c %s -- \"$p\" 2>/dev/null || echo " + (MAX_READ_FILE_BYTES + 1) + "); " +
+  "[ \"$size\" -le " + MAX_READ_FILE_BYTES + " ] || exit 4; " +
+  "if command -v timeout >/dev/null 2>&1; then timeout -s KILL 5 md5sum -- \"$p\" 2>/dev/null; " +
+  "else md5sum -- \"$p\" 2>/dev/null; fi | sed 's/^\\\\//; s/ .*//'"
 
 var MAX_SCANNED_SKINS = 200
 var MAX_SKIN_FILE_BYTES = 32768
@@ -273,7 +309,7 @@ var SCAN_SKINS_SCRIPT =
   "  pinning=0; " +
   "  for d in \"$userdir\" \"$legacydir\"; do " +
   "    [ -n \"$d\" ] && [ -d \"$d\" ] || continue; " +
-  "    for f in \"$d\"/*.toml; do " +
+  "    for f in \"$d\"/*.[Tt][Oo][Mm][Ll]; do " +
   "      if [ \"$looked\" -ge \"$hard\" ]; then " +
   "        [ -e \"$f\" ] || [ -L \"$f\" ] || continue; " +
   "        skipped=1000; break 2; " +
@@ -308,11 +344,35 @@ function shellQuoteSingle(text) {
   return "'" + String(text).replace(/\0/g, "").replace(/'/g, "'\\''") + "'"
 }
 
-function updateHookCommands(pluginDir, message) {
+function legacyUpdateHookCommands(pluginDir, message) {
   return [
     "plugin=" + shellQuoteSingle(pluginDir),
     "[[ -f $plugin/scripts/sync-upstream.sh ]] || exit 0",
     "if ! bash \"$plugin/scripts/sync-upstream.sh\" --check >/dev/null 2>&1; then",
+    "  omarchy-notification-send -g " + shellQuoteSingle("󰍜") + " Barcraft " + shellQuoteSingle(message),
+    "fi",
+    ""
+  ]
+}
+
+// Self-contained read-only comparison: reads plugin upstream/*.orig files as
+// data only and never executes scripts from the mutable plugin checkout while
+// Omarchy's update hook runs under cached sudo authorization.
+function updateHookCommands(pluginDir, message) {
+  return [
+    "plugin=" + shellQuoteSingle(pluginDir),
+    "upstream=\"${OMARCHY_PATH:-/usr/share/omarchy}/shell/plugins/bar\"",
+    "[[ -d $plugin/upstream && -d $upstream ]] || exit 0",
+    "changed=0",
+    "for f in Bar.qml BarModel.js; do",
+    "  base=\"$plugin/upstream/$f.orig\"",
+    "  cur=\"$upstream/$f\"",
+    "  [[ ! -L $base && -f $base && -r $base && ! -L $cur && -f $cur && -r $cur ]] || continue",
+    "  cmp -s -- \"$base\" \"$cur\"",
+    "  rc=$?",
+    "  if (( rc == 1 )); then changed=1; break; fi",
+    "done",
+    "if (( changed )); then",
     "  omarchy-notification-send -g " + shellQuoteSingle("󰍜") + " Barcraft " + shellQuoteSingle(message),
     "fi",
     ""
@@ -328,7 +388,7 @@ function updateHookScript(pluginDir, message, md5) {
 function legacyUpdateHookScripts(pluginDir) {
   var out = []
   for (var m = 0; m < LEGACY_HOOK_MESSAGES.length; m++) {
-    var commands = updateHookCommands(pluginDir, LEGACY_HOOK_MESSAGES[m])
+    var commands = legacyUpdateHookCommands(pluginDir, LEGACY_HOOK_MESSAGES[m])
     for (var h = 0; h < LEGACY_HOOK_HEADERS.length; h++) out.push(LEGACY_HOOK_HEADERS[h].concat(commands).join("\n"))
   }
   return out
@@ -375,13 +435,78 @@ function applyBarIconOverrides(text, scale) {
   var want = scale !== null && scale !== undefined && Math.abs(Number(scale) - 1) > 0.001
   var values = want ? iconTokenValues(Number(scale)) : {}
 
+  function parseSectionHeader(trimmed) {
+    if (trimmed.charAt(0) !== "[") return null
+    var m = trimmed.match(/^\[\s*(?:"([^"]+)"|'([^']+)'|([A-Za-z0-9_.-]+))\s*\]\s*(?:#.*)?$/)
+    if (m) return m[1] || m[2] || m[3]
+    // Any other TOML table/array-of-tables header (e.g. [[bar]], [a."b"]) starts
+    // a non-matching section so its keys are never treated as belonging to [bar].
+    return "__other__"
+  }
+
+  function isOwnedBarHeader(trimmed) {
+    return /^\[bar\]\s*#\s*barcraft$/.test(trimmed)
+  }
+
+  function ownedTokenKey(trimmed) {
+    var m = trimmed.match(/^([A-Za-z0-9_-]+)\s*=\s*\d+\s+#\s*barcraft$/)
+    return (m && tokenKeys.indexOf(m[1]) !== -1) ? m[1] : ""
+  }
+
+  function anyTokenKey(trimmed) {
+    var m = trimmed.match(/^(?:"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)'|([A-Za-z0-9_-]+))\s*=/)
+    var k = m ? (m[1] || m[2] || m[3] || "") : ""
+    return (k && tokenKeys.indexOf(k) !== -1) ? k : ""
+  }
+
+  // Advances TOML multiline string delimiter state (""" or ''') across a line,
+  // skipping single-line strings and # comments outside multiline strings.
+  function scanMultilineState(line, mlDelim) {
+    var j = 0
+    var n = line.length
+    while (j < n) {
+      if (mlDelim) {
+        if (mlDelim === "\"\"\"" && line.charAt(j) === "\\") { j += 2; continue }
+        if (line.substr(j, 3) === mlDelim) { mlDelim = ""; j += 3; continue }
+        j++
+        continue
+      }
+      var ch = line.charAt(j)
+      if (ch === "#") break
+      if (line.substr(j, 3) === "\"\"\"") { mlDelim = "\"\"\""; j += 3; continue }
+      if (line.substr(j, 3) === "'''") { mlDelim = "'''"; j += 3; continue }
+      if (ch === "\"") {
+        j++
+        while (j < n && line.charAt(j) !== "\"") {
+          if (line.charAt(j) === "\\") j++
+          j++
+        }
+        j++
+        continue
+      }
+      if (ch === "'") {
+        j++
+        while (j < n && line.charAt(j) !== "'") j++
+        j++
+        continue
+      }
+      j++
+    }
+    return mlDelim
+  }
+
   function ownedBarSectionHasUserLines(startIdx) {
+    var ml = ""
     for (var j = startIdx + 1; j < lines.length; j++) {
-      var t = lines[j].trim()
+      var ln = lines[j]
+      if (ml) {
+        ml = scanMultilineState(ln, ml)
+        return true
+      }
+      var t = ln.trim()
       if (!t) continue
-      if (/^\[([A-Za-z0-9_.-]+)\]\s*(#.*)?$/.test(t)) break
-      var m = t.match(/^([A-Za-z0-9_-]+)\s*=/)
-      if (m && tokenKeys.indexOf(m[1]) !== -1 && t.indexOf(OWNED_MARKER) !== -1) continue
+      if (parseSectionHeader(t) !== null) break
+      if (ownedTokenKey(t)) continue
       return true
     }
     return false
@@ -392,14 +517,20 @@ function applyBarIconOverrides(text, scale) {
   var barHeaderIndex = -1
   var userKeys = {}
   var droppedOwnedBar = false
+  var mlDelim = ""
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i]
+    if (mlDelim) {
+      out.push(line)
+      mlDelim = scanMultilineState(line, mlDelim)
+      continue
+    }
     var trimmed = line.trim()
-    var sec = trimmed.match(/^\[([A-Za-z0-9_.-]+)\]\s*(#.*)?$/)
-    if (sec) {
-      section = sec[1]
+    var sec = parseSectionHeader(trimmed)
+    if (sec !== null) {
+      section = sec
       droppedOwnedBar = false
-      if (section === "bar" && trimmed.indexOf(OWNED_MARKER) !== -1) {
+      if (section === "bar" && isOwnedBarHeader(trimmed)) {
         if (ownedBarSectionHasUserLines(i)) {
           out.push("[bar]")
           if (barHeaderIndex < 0) barHeaderIndex = out.length - 1
@@ -414,13 +545,12 @@ function applyBarIconOverrides(text, scale) {
     }
     if (section === "bar") {
       if (droppedOwnedBar && trimmed === "") continue
-      var kv = trimmed.match(/^([A-Za-z0-9_-]+)\s*=/)
-      if (kv && tokenKeys.indexOf(kv[1]) !== -1) {
-        if (trimmed.indexOf(OWNED_MARKER) !== -1) continue
-        userKeys[kv[1]] = true
-      }
+      if (ownedTokenKey(trimmed)) continue
+      var tk = anyTokenKey(trimmed)
+      if (tk) userKeys[tk] = true
     }
     out.push(line)
+    mlDelim = scanMultilineState(line, mlDelim)
   }
 
   if (want) {
@@ -493,19 +623,43 @@ function applyMenuBlock(text, entries) {
   var lines = src.length ? src.split("\n") : []
   var kept = []
   var inside = false
+  var inBlockComment = false
   for (var i = 0; i < lines.length; i++) {
-    var t = lines[i].trim()
-    if (t.indexOf(MENU_BEGIN) === 0) {
+    var line = lines[i]
+    var t = line.trim()
+    if (!inBlockComment && t.indexOf(MENU_BEGIN) === 0) {
       if (inside) return src
       inside = true
       continue
     }
-    if (t.indexOf(MENU_END) === 0) {
+    if (!inBlockComment && t.indexOf(MENU_END) === 0) {
       if (!inside) return src
       inside = false
       continue
     }
-    if (!inside) kept.push(lines[i])
+    if (!inside) kept.push(line)
+    // Track JSONC block comments across lines (skipping string literals and // comments).
+    var j = 0
+    while (j < line.length) {
+      var ch = line.charAt(j)
+      if (inBlockComment) {
+        if (ch === "*" && line.charAt(j + 1) === "/") { inBlockComment = false; j += 2; continue }
+        j++
+        continue
+      }
+      if (ch === "\"") {
+        j++
+        while (j < line.length && line.charAt(j) !== "\"") {
+          if (line.charAt(j) === "\\") j++
+          j++
+        }
+        j++
+        continue
+      }
+      if (ch === "/" && line.charAt(j + 1) === "/") break
+      if (ch === "/" && line.charAt(j + 1) === "*") { inBlockComment = true; j += 2; continue }
+      j++
+    }
   }
   if (inside) return src
   var body = kept.join("\n")
@@ -521,7 +675,9 @@ function applyMenuBlock(text, entries) {
   if (prev >= 0 && body.charAt(prev) !== "{" && body.charAt(prev) !== ",") {
     head = body.slice(0, prev + 1) + "," + body.slice(prev + 1, close)
   }
-  head = head.replace(/[ \t]*$/, "")
+  var endIdx = head.length
+  while (endIdx > 0 && (head.charCodeAt(endIdx - 1) === 32 || head.charCodeAt(endIdx - 1) === 9)) endIdx--
+  head = head.slice(0, endIdx)
   if (head.charAt(head.length - 1) !== "\n") head += "\n"
   var block = ["  " + MENU_BEGIN + " (added by Barcraft; turn \"Show in Omarchy menu\" off in Barcraft Studio to remove)"]
   for (var e = 0; e < entries.length; e++) {
@@ -552,13 +708,14 @@ function compareSemver(a, b) {
 }
 
 function parseRemoteManifestVersion(text, expectedId) {
-  var raw = String(text || "")
+  var raw = typeof text === "string" ? text : String(text || "")
   if (!raw || raw.length > 16384) return ""
   var obj = null
   try { obj = JSON.parse(raw) } catch (e) { return "" }
   if (!obj || typeof obj !== "object" || Array.isArray(obj)) return ""
   var wantId = expectedId || "thepixelgardener.barcraft"
-  if (String(obj.id || "") !== wantId) return ""
+  if (typeof obj.id !== "string" || obj.id !== wantId) return ""
+  if (typeof obj.version !== "string") return ""
   var parsed = parseSemver(obj.version)
   if (!parsed) return ""
   return parsed[0] + "." + parsed[1] + "." + parsed[2]

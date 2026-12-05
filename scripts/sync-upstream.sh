@@ -27,13 +27,33 @@ omarchy_version() {
 [[ -d $upstream_dir ]] || { echo "No Omarchy bar at $upstream_dir (set OMARCHY_PATH)" >&2; exit 2; }
 command -v git >/dev/null || { echo "git is needed for the merge" >&2; exit 2; }
 
+preflight_files() {
+  local need_local="${1:-0}"
+  for f in "${files[@]}"; do
+    [[ -r "upstream/$f.orig" ]] || { echo "Missing or unreadable sync base: upstream/$f.orig" >&2; exit 2; }
+    [[ -r "$upstream_dir/$f" ]] || { echo "Missing or unreadable upstream file: $upstream_dir/$f" >&2; exit 2; }
+    if (( need_local )) && [[ ! -r "$f" ]]; then
+      echo "Missing or unreadable local file: $f" >&2
+      exit 2
+    fi
+  done
+}
+
 case $mode in
   --check)
+    preflight_files 0
     moved=0
     for f in "${files[@]}"; do
-      if ! cmp -s "upstream/$f.orig" "$upstream_dir/$f"; then
+      set +e
+      cmp -s "upstream/$f.orig" "$upstream_dir/$f"
+      cmp_rc=$?
+      set -e
+      if (( cmp_rc == 1 )); then
         echo "Omarchy changed $f since the last sync ($(cat upstream/VERSION 2>/dev/null || echo unknown))"
         moved=1
+      elif (( cmp_rc != 0 )); then
+        echo "Failed comparing upstream/$f.orig and $upstream_dir/$f (exit $cmp_rc)" >&2
+        exit 2
       fi
     done
     (( moved )) || echo "In step with Omarchy $(cat upstream/VERSION 2>/dev/null || echo)"
@@ -41,6 +61,7 @@ case $mode in
     ;;
 
   --mark-synced)
+    preflight_files 1
     if grep -l '^<<<<<<< \|^>>>>>>> ' "${files[@]}" >/dev/null 2>&1; then
       echo "Conflict markers are still in: $(grep -l '^<<<<<<< \|^>>>>>>> ' "${files[@]}" | tr '\n' ' ')" >&2
       exit 1
@@ -51,11 +72,20 @@ case $mode in
     ;;
 
   merge)
+    preflight_files 1
     conflicts=0
+    clean_files=()
     for f in "${files[@]}"; do
-      if cmp -s "upstream/$f.orig" "$upstream_dir/$f"; then
+      set +e
+      cmp -s "upstream/$f.orig" "$upstream_dir/$f"
+      cmp_rc=$?
+      set -e
+      if (( cmp_rc == 0 )); then
         echo "$f: Omarchy unchanged"
         continue
+      elif (( cmp_rc != 1 )); then
+        echo "Failed comparing upstream/$f.orig and $upstream_dir/$f (exit $cmp_rc)" >&2
+        exit 2
       fi
       set +e
       git merge-file -L barcraft -L "last sync" -L "omarchy $(omarchy_version)" \
@@ -63,15 +93,18 @@ case $mode in
       result=$?
       set -e
       if (( result == 0 )); then
-        cp "$upstream_dir/$f" "upstream/$f.orig"
+        clean_files+=("$f")
         echo "$f: merged Omarchy's changes cleanly"
-      elif (( result > 0 )); then
+      elif (( result >= 1 && result <= 127 )); then
         conflicts=$((conflicts + result))
         echo "$f: $result conflict(s) left marked in the file"
       else
-        echo "$f: merge failed" >&2
+        echo "$f: merge failed (exit $result)" >&2
         exit 2
       fi
+    done
+    for f in "${clean_files[@]}"; do
+      cp "$upstream_dir/$f" "upstream/$f.orig"
     done
     if (( conflicts > 0 )); then
       echo "Resolve the conflicts, check with 'omarchy agent look plugin .', then run $0 --mark-synced"

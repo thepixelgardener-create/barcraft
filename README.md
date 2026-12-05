@@ -57,6 +57,8 @@ From a local checkout: `ln -s "$PWD" ~/.config/omarchy/plugins/thepixelgardener.
 
 ### Remove
 
+Turn off **Check after Omarchy updates** in Barcraft Studio first if you enabled it (so Barcraft removes only its own hook and leaves any custom hook untouched), then:
+
 ```bash
 omarchy bar use omarchy.bar
 omarchy plugin remove thepixelgardener.barcraft

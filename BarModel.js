@@ -15,10 +15,11 @@ function normalizePosition(value) {
 }
 
 function entrySettings(entry) {
-  if (!isPlainObject(entry)) return {}
-  var copy = {}
+  var copy = Object.create(null)
+  if (!isPlainObject(entry)) return copy
   for (var key in entry) {
-    if (key === "id") continue
+    if (!Object.prototype.hasOwnProperty.call(entry, key)) continue
+    if (key === "id" || key === "__proto__" || key === "constructor" || key === "prototype") continue
     copy[key] = entry[key]
   }
   return copy
@@ -564,11 +565,13 @@ function parseCutouts(text) {
   var panels = parsed && Array.isArray(parsed.panels) ? parsed.panels : []
   var cutouts = []
   for (var i = 0; i < panels.length; i++) {
-    var panel = panels[i] || {}
-    var width = Number(panel.width)
-    var height = Number(panel.height)
-    var top = Number(panel.top)
+    var panel = panels[i]
+    if (!isPlainObject(panel)) continue
     if (typeof panel.connector !== "string" || panel.connector === "") continue
+    var width = typeof panel.width === "number" ? panel.width : Number(typeof panel.width === "string" ? panel.width : NaN)
+    var height = typeof panel.height === "number" ? panel.height : Number(typeof panel.height === "string" ? panel.height : NaN)
+    var top = typeof panel.top === "number" ? panel.top : Number(typeof panel.top === "string" ? panel.top : NaN)
+    if (!isFinite(width) || !isFinite(height) || !isFinite(top)) continue
     if (!(width > 0) || !(height > 0) || !(top > 0) || top >= height) continue
     cutouts.push({ connector: panel.connector, width: width, height: height, top: top })
   }

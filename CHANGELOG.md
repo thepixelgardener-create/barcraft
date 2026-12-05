@@ -5,6 +5,16 @@ All notable changes to Barcraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.3] - 2026-12-05
+
+### Security & Hardening
+
+- **Self-contained, data-only post-update hook**: `updateHookScript()` now compares `upstream/Bar.qml.orig` and `upstream/BarModel.js.orig` directly via `cmp -s --` (skipping symlinks) instead of executing `scripts/sync-upstream.sh` from the mutable plugin checkout under Omarchy's update hook context. Existing pristine hooks upgrade automatically on next sync, and `README.md` documents guarded hook removal via Studio.
+- **Delete & overwrite confirmation pinning**: Delete confirmation now snapshots `{ id, path, hash, legacyPath, legacyHash }` on first click so external edits + watcher rescans between clicks cannot authorize deleting a newer file. Shadowed `bar-skins/` copies are auto-removed only when their content matches the visible skin; divergent hidden legacy skins are preserved with `status.legacyCopyKept`. Overwrite confirmation now pins destination path and request sequence alongside the hash.
+- **Private rename staging, permission/ACL/ownership preservation, and race hardening**: `WRITE_FILE_SCRIPT` keeps cross-name rename staging at `0600` until the source file's hash and permissions/ACLs are verified (then applies verified metadata to the destination), preserves mode/group/ACLs on both rename and replacement, rejects read-only (`0444`) or non-owned targets, applies `0755` only on initial hook creation, requires `expectOld` whenever `removeAfter` is set, uses `ln -T` / `mv -T`, bounds `md5sum` reads with `timeout -s KILL 5`, fails closed when extended ACLs are present without `getfacl`, and fixes a shared `rc` variable in `take()` during batch deletes.
+- **Clipboard byte-limit & transfer integrity**: Full-skin clipboard import enforces the 32,768-byte limit in UTF-8 bytes (`wc -c`), checks `PIPESTATUS` so interrupted/failed `wl-paste` transfers never apply partial TOML, and drops stale pastes if the target was edited while reading. Field pastes also check `PIPESTATUS`.
+- **Parser, shared-config, script, and CI hardening**: Unified filename grammar (`slugify` trims leading `_`, scanner matches `*.[Tt][Oo][Mm][Ll]`, basename extraction uses `lastIndexOf("/")`); hardened `applyBarIconOverrides` (exact ownership markers, TOML multiline strings, quoted keys and table headers) and `applyMenuBlock` (ignores fences inside `/* ... */` block comments); hardened `stateFromJson`, `normalizeSkin`, `parseRemoteManifestVersion`, `parseCutouts`, `entrySettings`, and `CustomModule.update` against wrong-shaped JSON; tightened `scripts/sync-upstream.sh` error handling; installed `acl` in CI; pinned `upstream-check.yml` to a single resolved SHA and sanitized commit subjects.
+
 ## [0.9.2] - 2026-12-05
 
 ### Fixed
