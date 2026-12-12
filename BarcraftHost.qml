@@ -126,7 +126,7 @@ Item {
     function current(): string { return skin.currentId() }
     function doctor(): string { return skin.doctor() }
     function reveal(): void { host.revealSerial++ }
-    // Open the Studio on a tab: presets, colors, geometry, surface, behavior.
+    // Open the Studio on a tab: skins, colors, layout, effects, behavior.
     function studio(tab: string): void {
       var item = typeof host.findPanelWidgetFn === "function" ? host.findPanelWidgetFn("thepixelgardener.barcraft") : null
       if (item && typeof item.openTab === "function") item.openTab(tab)

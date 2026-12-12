@@ -1,4 +1,5 @@
 import QtQuick
+import "SkinParser.js" as SkinParser
 import "kit/Theme"
 import "kit/Theme" as Kit
 
@@ -9,14 +10,32 @@ Column {
   required property var studio
   required property var look
 
+  // A target can disappear when changing skin, fill, or monitor. Bind the
+  // selected button, swatch and write destination to the same visible choice.
+  readonly property bool signature: SkinParser.isTextureArt(look.art)
+  readonly property bool canBlend: !look.hasArt && look.fill === "gradient"
+  readonly property string paintTarget: (signature && studio.colorTarget === "surface")
+    || (!canBlend && studio.colorTarget === "gradient") ? "foreground" : studio.colorTarget
+
   width: parent ? parent.width : 0
   spacing: Style.spacing.xxs
 
   StudioStandardHint { studio: tab.studio }
 
+  StudioToggleRow {
+    studio: tab.studio
+    navKey: "themeTint"
+    visible: tab.look.hasArt
+    label: tab.studio.tr("label.themeTint", "Tint art with theme")
+    hint: tab.studio.tr("label.themeTintHint", "")
+    checked: tab.look.themeTint
+    onToggled: tab.studio.engine.updateField("themeTint", !tab.look.themeTint, tab.studio.screenTarget)
+  }
+
   StudioChoiceRow {
     studio: tab.studio
     navKey: "fill"
+    visible: !tab.look.hasArt
     label: tab.studio.tr("label.fill", "Fill")
     value: tab.look.fill
     options: [
@@ -33,15 +52,15 @@ Column {
   StudioChoiceRow {
     studio: tab.studio
     navKey: "colorTarget"
-    label: tab.studio.tr("label.colorTarget", "Paint")
-    value: tab.studio.colorTarget
+    label: tab.studio.tr("label.colorTarget", "Edit")
+    value: tab.paintTarget
     options: {
       var out = [
-        { value: "surface", label: tab.studio.tr("colorTarget.surface", "Surface") },
         { value: "foreground", label: tab.studio.tr("colorTarget.foreground", "Icons") },
         { value: "accent", label: tab.studio.tr("colorTarget.accent", "Accent") }
       ]
-      if (tab.look.fill === "gradient") out.push({ value: "gradient", label: tab.studio.tr("colorTarget.gradient", "Blend") })
+      if (!tab.signature) out.unshift({ value: "surface", label: tab.studio.tr("colorTarget.surface", "Background") })
+      if (tab.canBlend) out.push({ value: "gradient", label: tab.studio.tr("colorTarget.gradient", "Blend") })
       return out
     }
     onPicked: function(v) { tab.studio.colorTarget = v }
@@ -57,12 +76,10 @@ Column {
     onAdjust: function(direction) { picker.stepSwatch(direction) }
     onActivate: picker.pickerExpanded = !picker.pickerExpanded
 
-    readonly property string field: tab.studio.colorTarget === "foreground" ? "customForeground"
-      : (tab.studio.colorTarget === "accent" ? "customAccent"
-        : (tab.studio.colorTarget === "gradient" ? "gradientTo" : "customBackground"))
-    readonly property string value: tab.studio.colorTarget === "foreground" ? tab.look.customForeground
-      : (tab.studio.colorTarget === "accent" ? tab.look.customAccent
-        : (tab.studio.colorTarget === "gradient" ? tab.look.gradientTo : tab.look.customBackground))
+    readonly property string field: tab.paintTarget === "foreground" ? "customForeground"
+      : (tab.paintTarget === "accent" ? "customAccent"
+        : (tab.paintTarget === "gradient" ? "gradientTo" : "customBackground"))
+    readonly property string value: tab.look[field]
 
     Rectangle {
       anchors.fill: parent
@@ -79,7 +96,7 @@ Column {
       foreground: tab.studio.fg
       dimForeground: tab.studio.dimFg
       themePalette: tab.studio.engine ? tab.studio.engine.themePalette : []
-      resetLabel: tab.studio.colorTarget === "foreground" || tab.studio.colorTarget === "gradient"
+      resetLabel: tab.paintTarget === "foreground" || tab.paintTarget === "gradient"
         ? tab.studio.tr("color.auto", "Auto") : tab.studio.tr("color.theme", "Theme")
       currentValue: colorNav.value
       resolvedColor: {
@@ -89,8 +106,8 @@ Column {
       }
       fallbackColor: {
         if (!tab.studio.engine) return Kit.Color.background
-        if (tab.studio.colorTarget === "foreground") return tab.look.effectiveForeground
-        if (tab.studio.colorTarget === "accent" || tab.studio.colorTarget === "gradient") return tab.look.resolvedAccent
+        if (tab.paintTarget === "foreground") return tab.look.effectiveForeground
+        if (tab.paintTarget === "accent" || tab.paintTarget === "gradient") return tab.look.resolvedAccent
         return tab.look.surfaceColor
       }
       onColorPicked: function(value) { tab.studio.engine.updateField(colorNav.field, value, tab.studio.screenTarget) }
@@ -104,7 +121,8 @@ Column {
     StudioSliderRow {
       studio: tab.studio
       navKey: "surfaceTone"
-      label: tab.studio.tr("label.surfaceTone", "Surface depth")
+      visible: !tab.look.hasArt
+      label: tab.studio.tr("label.surfaceTone", "Background depth")
       valueText: tab.studio.percent(tab.look.surfaceTone)
       minimum: 0.5
       maximum: 1.5

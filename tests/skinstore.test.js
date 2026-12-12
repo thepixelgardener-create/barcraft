@@ -178,6 +178,9 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     prefs: P.normalizePrefs({}),
     stateLoaded: true,
     _renamedSkinIds: {},
+    _initialScanDone: true,
+    presetsVersion: P.PRESETS_VERSION,
+    _standardRev: 0,
     studioButtonPlaced: true,
     preBlurBackground: "",
     hasCustomDraft: false,
@@ -688,6 +691,24 @@ test("a 0.6 choice of a saved 'Draft' or 'Standard' skin follows its new id", ()
     // Nothing to move: no write.
     h.ctx._migrateRenamedIds()
     assert.strictEqual(h.getPersists(), 1)
+
+    // Pre-0.99 state (presetsVersion 1) migrates saved skins colliding with new
+    // built-in preset ids exactly once, while keeping "theme" references intact.
+    h.ctx.presetsVersion = 1
+    h.ctx.activeSkinId = "crystal"
+    h.ctx.monitorSkins = { "DP-2": "liquid", "HDMI-A-1": "theme" }
+    h.ctx._renamedSkinIds = { crystal: "crystal-saved", liquid: "liquid-saved", theme: "theme-saved" }
+    h.ctx._migrateRenamedIds()
+    assert.strictEqual(h.ctx.activeSkinId, "crystal-saved")
+    assert.strictEqual(JSON.stringify(h.ctx.monitorSkins), JSON.stringify({ "DP-2": "liquid-saved", "HDMI-A-1": "theme" }))
+    assert.strictEqual(h.ctx.presetsVersion, P.PRESETS_VERSION)
+    assert.strictEqual(h.getPersists(), 2)
+
+    // Once migrated (presetsVersion >= 2), picking the new built-in "crystal" stays on "crystal".
+    h.ctx.activeSkinId = "crystal"
+    h.ctx._migrateRenamedIds()
+    assert.strictEqual(h.ctx.activeSkinId, "crystal")
+    assert.strictEqual(h.getPersists(), 2)
   } finally {
     cleanupDir(env.root)
   }
@@ -2244,6 +2265,112 @@ test("cross-name rename never applies old file mode or ACL to a concurrent repla
     cleanupDir(env.root)
     fs.rmSync(shim, { recursive: true, force: true })
   }
+})
+
+test("batch REMOVE_SKIN_FILES_SCRIPT preserves failure exit 1 over conflict exit 3", () => {
+  const env = makeTempEnv()
+  const shim = fs.mkdtempSync(path.join(os.tmpdir(), "barcraft-rm-prio-"))
+  try {
+    const f1 = path.join(env.userDir, "conflict.toml")
+    const f2 = path.join(env.userDir, "fail.toml")
+    fs.writeFileSync(f1, "changed\n", "utf8")
+    fs.writeFileSync(f2, "failme\n", "utf8")
+    const realRm = spawnSync("sh", ["-c", "command -v rm"], { encoding: "utf8" }).stdout.trim()
+    // Make final unlink of f2's aside file fail so take() returns 1 after f1 returned 3.
+    fs.writeFileSync(path.join(shim, "rm"),
+      "#!/bin/sh\n" +
+      "for a in \"$@\"; do case \"$a\" in *.barcraft.*) exit 1 ;; esac; done\n" +
+      "exec \"" + realRm + "\" \"$@\"\n",
+      { mode: 0o755 })
+    const rc = runRemoveSkins([f1, md5("original\n"), f2, md5("failme\n")],
+      Object.assign({}, process.env, { PATH: shim + ":" + process.env.PATH }))
+    assert.strictEqual(rc, 1, "unrecoverable failure (1) must not be masked by conflict (3)")
+  } finally {
+    cleanupDir(env.root)
+    fs.rmSync(shim, { recursive: true, force: true })
+  }
+})
+
+test("READ_FILE_HASH_SCRIPT exits 4 when md5sum fails instead of exiting 0 with empty stdout", () => {
+  const env = makeTempEnv()
+  const shim = fs.mkdtempSync(path.join(os.tmpdir(), "barcraft-hash-fail-"))
+  try {
+    const f = path.join(env.userDir, "skin.toml")
+    fs.writeFileSync(f, "[bar-skin]\nname = \"ok\"\n", "utf8")
+    fs.writeFileSync(path.join(shim, "md5sum"), "#!/bin/sh\nexit 124\n", { mode: 0o755 })
+    const r = spawnSync("sh", ["-c", P.READ_FILE_HASH_SCRIPT, "sh", f], {
+      encoding: "utf8",
+      env: Object.assign({}, process.env, { PATH: shim + ":" + process.env.PATH })
+    })
+    assert.strictEqual(r.status, 4)
+    assert.strictEqual(r.stdout.trim(), "")
+  } finally {
+    cleanupDir(env.root)
+    fs.rmSync(shim, { recursive: true, force: true })
+  }
+})
+
+test("SCAN_SKINS_SCRIPT pins userdir uppercase .TOML ahead of legacy .toml and counts rejected entries toward work budget", () => {
+  const env = makeTempEnv()
+  try {
+    fs.writeFileSync(path.join(env.userDir, "mine.TOML"), "[bar-skin]\nname = \"Current Upper\"\nheight = 44\n", "utf8")
+    fs.writeFileSync(path.join(env.legacyDir, "mine.toml"), "[bar-skin]\nname = \"Legacy Lower\"\nheight = 24\n", "utf8")
+    const r = spawnSync("sh", ["-c", P.SCAN_SKINS_SCRIPT, "sh", "200", env.userDir, env.legacyDir, "mine"], { encoding: "utf8" })
+    assert.strictEqual(r.status, 0)
+    const parsed = JSON.parse(r.stdout)
+    assert.ok(parsed.rows.length >= 2)
+    assert.strictEqual(path.basename(parsed.rows[0].path), "mine.TOML", "current userdir uppercase .TOML must precede legacy .toml")
+    const lib = P.parseSkinLibrary(parsed.rows, [env.userDir, env.legacyDir], P.builtinSkins())
+    assert.strictEqual(lib[0].name, "Current Upper")
+  } finally {
+    cleanupDir(env.root)
+  }
+})
+
+test("rename rollback keeps an independent replacement even with identical bytes and mode", () => {
+  const env = makeTempEnv()
+  try {
+    const source = path.join(env.userDir, "source.toml")
+    const dest = path.join(env.userDir, "dest.toml")
+    const other = path.join(env.root, "other")
+    fs.writeFileSync(source, "original\n")
+    fs.writeFileSync(other, "same\n", { mode: 0o600 })
+    const inode = fs.statSync(other).ino
+    fs.writeFileSync(path.join(env.root, "mv"), [
+      "#!/bin/sh",
+      'if [ "$3" = "$SOURCE" ]; then',
+      '  "$REAL_MV" -fT -- "$OTHER" "$DEST"',
+      '  exit 1',
+      'fi',
+      'exec "$REAL_MV" "$@"'
+    ].join("\n"), { mode: 0o755 })
+    const code = runWriteFile(dest, "same\n", {
+      noClobber: true, removeAfter: source, expectOld: md5("original\n"),
+      env: { ...process.env, PATH: env.root + ":" + process.env.PATH, REAL_MV, SOURCE: source, OTHER: other, DEST: dest }
+    })
+    assert.strictEqual(code, 4)
+    assert.strictEqual(fs.statSync(dest).ino, inode)
+    assert.strictEqual(fs.readFileSync(source, "utf8"), "original\n")
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
+  } finally { cleanupDir(env.root) }
+})
+
+test("scan rejects out-of-directory pins and never publishes partial output on hash failure", () => {
+  const env = makeTempEnv()
+  try {
+    fs.writeFileSync(path.join(env.userDir, "..", "outside.toml"), "outside")
+    fs.writeFileSync(path.join(env.userDir, "inside.toml"), "inside")
+    const args = ["-c", P.SCAN_SKINS_SCRIPT, "sh", "200", env.userDir, env.legacyDir, "../outside"]
+    const scan = spawnSync("sh", args, { encoding: "utf8" })
+    assert.strictEqual(scan.status, 0)
+    assert.deepStrictEqual(JSON.parse(scan.stdout).rows.map(r => r.text), ["inside"])
+    fs.writeFileSync(path.join(env.root, "md5sum"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+    const failed = spawnSync("sh", args, {
+      encoding: "utf8", env: { ...process.env, PATH: env.root + ":" + process.env.PATH }
+    })
+    assert.notStrictEqual(failed.status, 0)
+    assert.strictEqual(failed.stdout, "")
+  } finally { cleanupDir(env.root) }
 })
 
 console.log("SkinStore: " + passed + " tests passed")

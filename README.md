@@ -10,32 +10,34 @@
 
 Barcraft Bar (`thepixelgardener.barcraft`) is a skinnable full-bar replacement built directly on Omarchy's own bar. Theme authors can drop an optional `[bar-skin]` TOML file into a theme so anyone who switches to it gets the matching bar design automatically, while keeping their own widgets, popups, drag-and-drop layout, and per-monitor overrides. Settings live in `shell.json`, and `"auto"` tokens follow your Omarchy theme and Hyprland geometry.
 
-![Barcraft Studio live-switching across all built-in skins](assets/barcraft-demo.webp)
+![Barcraft Studio switching between skins](assets/barcraft-demo.webp)
 
 ## What's included
 
-- **9 built-in skins** — Classic: `Floating`, `Islands`, `Frosted`, `Capsule`, `Editorial`, `Statusline` *(compact 26px high-contrast developer bar with outlined widget chips)*. Wild Craft (still art): `Matrix`, `Runeforge`, `Amiga`.
+- **27 built-in skins** across eight Essentials, 16 Omarchy signatures and three Wild Craft designs. See the [complete preset list](docs/skins.md).
+- **Quick access** through right-click cycling or the optional **Appearance → Menu Bar → Barcraft** menu. Open Studio for the full gallery and your saved skins.
 - **Omarchy standard switch** — jump back to pixel-identical stock `omarchy.bar` anytime while keeping Studio and saved skins ready.
-- **Keyboard-first Studio** — hover or move the cursor (`hjkl`/arrows) to preview live, edit colors, geometry, surface, and behavior, and assign per-monitor skins across displays.
+- **Keyboard-first Studio** — hover or move the cursor (`hjkl`/arrows) to preview live, apply a full skin or just its artwork, edit colors, layout, effects and behavior, and assign per-monitor skins across displays.
 - **Share the look, keep your widgets** — **Copy** and **Paste** `[bar-skin]` TOML from the Studio header with strict validation, line-level diagnostics, and one-click **Undo paste**.
 - **Theme-native & still** — live `theme.<key>` swatches follow theme switches with automatic WCAG 4.5:1 ink contrast and zero looping animations.
 
-![All 9 built-in Barcraft skins](assets/skins-showcase.webp)
+![Selection of Barcraft skins](assets/skins-showcase.webp)
 
 <details>
-<summary>Studio screenshots (Skins · Colors · Geometry · Surface · Behavior)</summary>
+<summary>Studio screenshots (Skins · Colors · Layout · Effects · Behavior)</summary>
 
 <table>
   <tr>
     <td><img src="assets/studio-skins.webp" alt="Barcraft Studio — Skins tab"></td>
+    <td><img src="assets/studio-artwork.webp" alt="Barcraft Studio — Artwork only"></td>
+  </tr>
+  <tr>
     <td><img src="assets/studio-colors.webp" alt="Barcraft Studio — Colors tab"></td>
+    <td><img src="assets/studio-geometry.webp" alt="Barcraft Studio — Layout tab"></td>
   </tr>
   <tr>
-    <td><img src="assets/studio-geometry.webp" alt="Barcraft Studio — Geometry tab"></td>
-    <td><img src="assets/studio-surface.webp" alt="Barcraft Studio — Surface tab"></td>
-  </tr>
-  <tr>
-    <td colspan="2" align="center"><img src="assets/studio-behavior.webp" alt="Barcraft Studio — Behavior tab" width="52%"></td>
+    <td><img src="assets/studio-surface.webp" alt="Barcraft Studio — Effects tab"></td>
+    <td><img src="assets/studio-behavior.webp" alt="Barcraft Studio — Behavior tab"></td>
   </tr>
 </table>
 
@@ -66,7 +68,7 @@ omarchy plugin remove thepixelgardener.barcraft
 
 ## Compatibility
 
-Tested on **Omarchy 4.6** (`4.6.0.r8743`), **Quickshell 0.3.2**, **Qt 6.12.1**, and **Hyprland 0.57.2**:
+Tested on **Omarchy 4.6** (`4.6.0.r8743` and `4.6.0.r9000`), **Quickshell 0.3.2**, **Qt 6.12.1**, and **Hyprland 0.57.2**:
 
 - **Stock bar & widgets:** all built-in widgets, popups, tooltips, drag-to-reorder, tray drawer, top/bottom/left/right edges, multi-monitor setups, Clear Bar + speckle mist in **Omarchy standard**, Quake console (`special:qconsole`) transitions, seamless restart cover (`drawn()`), and fullscreen/lock widget pausing (`underFullscreen`, `sessionLocked`).
 - **Layout tools:** writes and reads Omarchy's own `bar.layout` in `shell.json`, so external layout editors such as **Settings Manager** work alongside Barcraft skins.
@@ -78,7 +80,7 @@ Tested on **Omarchy 4.6** (`4.6.0.r8743`), **Quickshell 0.3.2**, **Qt 6.12.1**, 
 
 Every skin is a plain `[bar-skin]` TOML block. You can make one in three ways:
 
-1. **In Barcraft Studio** — pick a starting preset, tweak colors, geometry, surface, or widgets live, then **Save** from the draft bar (writes `~/.config/omarchy/bar/skins/<name>.toml`) or press **Copy** at the top of Studio to share it. Post skins in the pinned **[Share your skin](https://github.com/thepixelgardener-create/barcraft/issues/4)** thread; to try one, copy it and press **Paste** in Studio. Your widgets and layout stay, and **Undo paste** goes back.
+1. **In Barcraft Studio** — pick a starting preset, tweak colors, layout, effects or widgets live, then **Save** from the draft bar (writes `~/.config/omarchy/bar/skins/<name>.toml`) or press **Copy** at the top of Studio to share it. Post skins in the pinned **[Share your skin](https://github.com/thepixelgardener-create/barcraft/issues/4)** thread; to try one, copy it and press **Paste** in Studio. Your widgets and layout stay, and **Undo paste** goes back.
 2. **As a standalone TOML file** — drop a `.toml` file into `~/.config/omarchy/bar/skins/`. Start from any built-in `preset` and override only what you want:
 
    ```toml

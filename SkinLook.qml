@@ -22,6 +22,8 @@ QtObject {
   property bool standard: false
   // Left/right bar: "auto" height is Omarchy's vertical bar size.
   property bool vertical: false
+  // Bar screen edge: "top" | "bottom" | "left" | "right".
+  property string position: "top"
 
   readonly property var standardSkin: SkinParser.standardSkin()
   readonly property var s: standard ? standardSkin : (skin || SkinParser.defaultSkin())
@@ -110,12 +112,14 @@ QtObject {
 
   readonly property color resolvedAccent: customAccentHex !== "" ? Qt.color(customAccentHex) : Commons.Color.accent
 
-  // Omarchy's Glassy bar keeps its see-through look when the skin itself
-  // doesn't ask for blur. A skin that does stays opaque enough for
-  // Hyprland's ignore_alpha (0.3) to still blur behind it.
+  // Omarchy's Glassy bar keeps its see-through look for auto-alpha skins that
+  // don't ask for blur; skins with an explicit opacity keep their own alpha so
+  // a blurred monitor never washes out an opaque skin on another display. A
+  // skin that asks for blur stays opaque enough for Hyprland's ignore_alpha
+  // (0.3) to still blur behind it.
   readonly property real effectiveAlpha: {
     var a = Math.max(0, Math.min(1, backgroundAlpha))
-    if (barGlassy && !blur) return Math.min(a, 0.35)
+    if (barGlassy && !blur && alphaAuto) return Math.min(a, 0.35)
     if (barGlassy && blur) return Math.max(a, 0.32)
     return a
   }
@@ -180,6 +184,8 @@ QtObject {
   // under WCAG 4.5:1 at either end, then tuned by the Text contrast slider.
   readonly property color ownForeground: {
     if (customForegroundHex !== "") return adjustColorContrast(Qt.color(customForegroundHex), contrast, true)
+    var ink = SkinParser.artworkInk(art)
+    if (ink) return adjustColorContrast(Qt.color(ink), contrast, true)
     var baseFg = Commons.Color.bar.text
     if (!hasArt && (customBackgroundHex !== "" || gradientActive)) {
       var surfaces = [opaque(surfaceColor)]
@@ -203,6 +209,13 @@ QtObject {
 
   readonly property color effectiveForeground: useSharedForeground ? sharedForeground : (standard ? Commons.Color.bar.text : ownForeground)
 
+  function edgeBorderWidths(bw) {
+    if (position === "bottom") return { top: bw, right: 0, bottom: 0, left: 0 }
+    if (position === "left") return { top: 0, right: bw, bottom: 0, left: 0 }
+    if (position === "right") return { top: 0, right: 0, bottom: 0, left: bw }
+    return { top: 0, right: 0, bottom: bw, left: 0 }
+  }
+
   readonly property var surfaceBorderSpec: {
     if (borderWidth <= 0 || borderRole === "none") return Border.none()
     var effAlpha = Math.max(0, Math.min(1, borderAlpha * Math.pow(contrast, 1.35)))
@@ -212,7 +225,7 @@ QtObject {
       return {
         color: grad.colors.length > 0 ? grad.colors[0] : Qt.rgba(resolvedAccent.r, resolvedAccent.g, resolvedAccent.b, effAlpha),
         widths: mode === "edge"
-          ? { top: 0, right: 0, bottom: borderWidth, left: 0 }
+          ? edgeBorderWidths(borderWidth)
           : { top: borderWidth, right: borderWidth, bottom: borderWidth, left: borderWidth },
         gradient: grad
       }
@@ -222,7 +235,7 @@ QtObject {
     if (mode === "edge") {
       return {
         color: col,
-        widths: { top: 0, right: 0, bottom: borderWidth, left: 0 },
+        widths: edgeBorderWidths(borderWidth),
         gradient: { colors: [], angle: 0, enabled: false }
       }
     }

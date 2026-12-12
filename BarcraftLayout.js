@@ -1,4 +1,4 @@
-// Barcraft-owned Studio button layout helpers, kept separate from upstream
+// Barcraft-owned layout helpers, kept separate from upstream
 // BarModel.js so Omarchy bar syncs leave BarModel.js untouched.
 
 var sections = ["left", "centerBegin", "center", "centerEnd", "tray", "right"]
@@ -116,8 +116,20 @@ function placeStudioButton(config, id, fallbackLayout, options) {
   return config
 }
 
+// A centered clock can have different numbers of widgets on either side.
+// Reserve its actual reach in each direction, including the gaps between
+// island surfaces. With no center, the two outside groups share one span.
+function fittedLength(room, percent, start, end, before, after, gap) {
+  var requested = Math.round(room * percent / 100)
+  var minimum = before + after > 0
+    ? 2 * Math.max(start + gap + before, end + gap + after)
+    : start + gap + end
+  return Math.min(room, Math.max(requested, Math.ceil(minimum)))
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
+    fittedLength: fittedLength,
     placeStudioButton: placeStudioButton,
     studioButtonPlacement: studioButtonPlacement
   }

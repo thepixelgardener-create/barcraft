@@ -6,7 +6,109 @@
 // No QML imports, so the regression tests in tests/ run it under node.
 
 var VALID_MODES = ["edge", "floating", "islands"]
-var VALID_ARTS = ["none", "matrix", "runeforge", "amiga"]
+// This table is the allowlist for packaged art, in Studio display order.
+var TEXTURE_WIDTH = 960
+var TEXTURE_HEIGHT = 64
+var TEXTURE_ART_META = dict({
+  "lumon": {
+    name: "Lumon", ink: "#e8f6fb", cap: 68, left: 26, right: 8,
+    description: "Teal glass with a fine double frame and a blue droplet"
+  },
+  "starship": {
+    name: "Starship", ink: "#f4f7fa", cap: 45, left: 33, right: 8, startMark: "telemetry",
+    description: "Brushed steel with calibration marks and three signal lights"
+  },
+  "gargantuan": {
+    name: "Gargantuan", ink: "#f7f3eb", cap: 45, left: 62, right: 8, startMark: "eclipse",
+    description: "A black hole with a glowing amber disk on a deep black strip"
+  },
+  "retro-82": {
+    name: "Retro 82", ink: "#f2ede4", cap: 75, left: 8, right: 8, mirrorEnd: true,
+    description: "Charcoal with a softly beveled graphite frame"
+  },
+  "hackerman": {
+    name: "Hackerman", ink: "#e4fbff", cap: 68, left: 32, right: 18, startMark: "prompt", radius: 0,
+    description: "Midnight blue with a green terminal prompt and cyan brackets"
+  },
+  "jade-horse": {
+    name: "Jade Horse", ink: "#f4efe2", cap: 75, left: 26, right: 26,
+    description: "Polished imperial emerald-jade lacquer framed by antique gold knotwork"
+  },
+  "kanagawa": {
+    name: "Kanagawa", ink: "#ece7dc", cap: 120, left: 42, right: 42,
+    description: "Midnight sumi-ink indigo lacquer with Hokusai wave and cloud end-caps"
+  },
+  "farbenlehre": {
+    name: "Farbenlehre", ink: "#1b1d22", cap: 98, left: 38, right: 10,
+    description: "Warm Bauhaus gallery white strip with crisp black double frame and primary dots"
+  },
+  "golden-spiral": {
+    name: "Golden Spiral", ink: "#f3ead8", cap: 82, left: 32, right: 32, startMark: "spiral", endMark: "spiral",
+    description: "Fine brass spirals on dark walnut"
+  },
+  "fugue": {
+    name: "Fugue", ink: "#f5efe2", cap: 52, left: 51, right: 14, startMark: "score",
+    description: "Gold sheet music on a piano-black frame"
+  },
+  "matte-black": {
+    name: "Matte Black", ink: "#f5f6f8", cap: 45, left: 27, right: 27, startMark: "grip", endMark: "grip",
+    description: "Graphite grips with amber slashes on matte black"
+  },
+  "ristretto": {
+    name: "Ristretto", ink: "#f6ece0", cap: 45, left: 39, right: 39, startMark: "coffee", endMark: "coffee",
+    description: "Copper coffee branches on warm espresso brown"
+  },
+  "ethereal": {
+    name: "Ethereal", ink: "#f8fafc", cap: 82, left: 37, right: 37, startMark: "stars", endMark: "stars", radius: 28, blur: true, width: 72, sectionGap: 16, alpha: 0.88,
+    description: "Frosted blue and violet glass with a pearl rim and stars"
+  },
+  "last-horizon": {
+    name: "Last Horizon", ink: "#f0f3f8", cap: 45, left: 72, right: 56, startMark: "sunset", endMark: "ridge",
+    description: "A peach sunset over layered violet ridges"
+  },
+  "vantablack": {
+    name: "Vantablack", ink: "#ffffff", cap: 45, left: 8, right: 8,
+    description: "Deep black with a single silver highlight"
+  },
+  "tokyo-night": {
+    name: "Tokyo Night", ink: "#c8d6ff", cap: 158, left: 72, right: 72,
+    description: "Indigo skyline with a blue and violet neon rim"
+  }
+})
+var TEXTURE_ART_IDS = Object.keys(TEXTURE_ART_META)
+var VALID_ARTS = ["none", "matrix", "runeforge", "amiga"].concat(TEXTURE_ART_IDS)
+
+// End art scales with thickness, but stays compact on portrait displays.
+// Keep enough of the cap in Studio thumbnails to recognize the motif.
+function endLimit(length) {
+  return Math.round(Math.max(length * 0.08, Math.min(24, length * 0.30)))
+}
+
+function artworkInk(art) {
+  var texture = textureArtMeta(art)
+  if (texture) return texture.ink
+  if (art === "matrix") return "#7dffb0"
+  if (art === "runeforge") return "#f5e8ce"
+  if (art === "amiga") return "#ffffff"
+  return ""
+}
+
+// Use the same non-mutating edit for gallery thumbnails, previews and drafts.
+function withArtwork(base, art) {
+  var next = copySkin(base)
+  next.art = VALID_ARTS.indexOf(art) >= 0 ? art : "none"
+  if (next.art !== base.art && next.customForeground === artworkInk(base.art))
+    next.customForeground = ""
+  return next
+}
+
+function isTextureArt(art) {
+  return typeof art === "string" && hasOwn(TEXTURE_ART_META, art)
+}
+
+function textureArtMeta(art) {
+  return isTextureArt(art) ? TEXTURE_ART_META[art] : null
+}
 var VALID_BEZELS = ["none", "raised", "inset", "ridge", "glass"]
 var VALID_BORDERS = ["none", "subtle", "accent", "hyprland"]
 var VALID_VISIBILITY = ["always", "autohide"]
@@ -15,6 +117,7 @@ var VALID_FILLS = ["solid", "gradient"]
 var VALID_AUTOHIDE_WHEN = ["always", "windows"]
 var RESERVED_SKIN_IDS = ["standard", "draft", "theme", "theme-skin"]
 var SKIN_FORMAT_VERSION = 1
+var PRESETS_VERSION = 2
 
 function sanitizeMd5(raw) {
   var s = typeof raw === "string" ? raw.trim().toLowerCase() : ""
@@ -66,8 +169,8 @@ function pinnedScanSlugs(activeSkinId, monitorSkins, draft, monitorDrafts, userS
       pushRaw(fileById[id])
       return
     }
-    var m = id.match(/^(standard|draft|theme|theme-skin)-saved(?:-\d+)?$/)
-    if (m) pushRaw(m[1])
+    var m = id.match(/^([a-z0-9][a-z0-9_-]{0,63})-saved(?:-\d+)?$/)
+    if (m && isReservedSkinId(m[1], builtinList)) pushRaw(m[1])
     if (id !== "standard" && id !== "draft") pushRaw(id)
   }
 
@@ -209,6 +312,7 @@ function defaultSkin() {
     name: "Floating",
     description: "Detached bar that lines up with your windows",
     category: "classic",
+    group: "essentials",
     mode: "floating",
     art: "none",
     themeTint: false,
@@ -255,64 +359,93 @@ function preset(fields) {
   return s
 }
 
+function signaturePreset(id) {
+  var meta = TEXTURE_ART_META[id]
+  return preset({
+    id: id, name: meta.name, description: meta.description, group: "omarchy", art: id,
+    width: meta.width || 100, sectionGap: meta.sectionGap || 8, height: 30, edgeMargin: 6, sideMargin: 10, innerPadding: 10,
+    radius: meta.radius === undefined ? 6 : meta.radius,
+    backgroundAlpha: meta.alpha || 0.99, blur: !!meta.blur, customForeground: meta.ink,
+    border: "none", borderAlpha: 0.0, borderWidth: 0
+  })
+}
+
 function builtinSkins() {
   return [
+    // Essentials
     preset({
-      id: "floating", name: "Floating", category: "classic",
+      id: "floating", name: "Floating", category: "classic", group: "essentials",
       description: "Detached bar that lines up with your windows"
     }),
     preset({
-      id: "islands", name: "Islands", category: "classic", mode: "islands",
+      id: "islands", name: "Islands", category: "classic", group: "essentials", mode: "islands",
       description: "Separate floating pills for left, center, and right",
-      sectionGap: 10, backgroundAlpha: 0.88, blur: true, borderAlpha: 0.24
+      sectionGap: 10, innerPadding: 12, radius: 16, backgroundAlpha: 0.88, blur: true, borderAlpha: 0.18
     }),
     preset({
-      id: "frosted", name: "Frosted", category: "classic",
-      description: "Translucent glass bar with Hyprland blur behind it",
-      backgroundAlpha: 0.42, blur: true, borderAlpha: 0.30
+      id: "frosted", name: "Frosted", category: "classic", group: "essentials",
+      description: "Softly rounded frosted glass with a fine highlight",
+      radius: 9, backgroundAlpha: 0.76, blur: true, contrast: 1.32, borderAlpha: 0.20,
+      bezel: "glass", bezelStrength: 0.36
     }),
     preset({
-      id: "capsule", name: "Capsule", category: "classic",
+      id: "capsule", name: "Capsule", category: "classic", group: "essentials",
       description: "Rounded bar on a soft shadow with pill-shaped widgets",
       radius: 16, backgroundAlpha: 0.94,
       shadow: true, shadowStrength: 0.55, widgetStyle: "pills", border: "none", borderWidth: 0
     }),
     preset({
-      id: "editorial", name: "Editorial", category: "classic", mode: "edge",
+      id: "editorial", name: "Editorial", category: "classic", group: "essentials", mode: "edge",
       description: "Sharp 0px corners with a crisp 1px accent rule",
       edgeMargin: 0, sideMargin: 0, sectionGap: 6, innerPadding: 8, radius: 0,
       border: "accent", borderAlpha: 0.65
     }),
     preset({
-      id: "matrix", name: "Matrix", category: "wild", art: "matrix",
-      description: "CRT phosphor construct with layered digital rain, PCB traces & bloom brackets",
-      height: 30, edgeMargin: 6, sideMargin: 10, innerPadding: 12, radius: 2,
-      backgroundAlpha: 0.98, customForeground: "#7dffb0",
-      border: "none", borderAlpha: 0.0, borderWidth: 0
-    }),
-    preset({
-      id: "runeforge", name: "Runeforge", category: "wild", art: "runeforge",
-      description: "Hammered obsidian basalt, riveted antique brass & molten Elder Futhark runes",
-      height: 32, edgeMargin: 6, sideMargin: 10, innerPadding: 14, radius: 0,
-      backgroundAlpha: 0.98,
-      border: "none", borderAlpha: 0.0, borderWidth: 0
-    }),
-    preset({
-      id: "amiga", name: "Amiga", category: "wild", art: "amiga",
-      description: "Workbench blue pixel bevels, copper sheen, Boing Ball & depth gadget",
-      height: 30, edgeMargin: 4, sideMargin: 8, innerPadding: 12, radius: 0,
-      backgroundAlpha: 0.98, customForeground: "#ffffff",
-      border: "none", borderAlpha: 0.0, borderWidth: 0
-    }),
-    preset({
-      id: "statusline", name: "Statusline", category: "classic", mode: "edge",
+      id: "statusline", name: "Statusline", category: "classic", group: "essentials", mode: "edge",
       description: "Compact high-contrast developer statusline with outlined widget chips",
       height: 26, edgeMargin: 0, sideMargin: 0, sectionGap: 6, innerPadding: 6, radius: 0,
       backgroundAlpha: 0.98, surfaceTone: 1.15, contrast: 1.18,
       border: "subtle", borderAlpha: 0.28, borderWidth: 1,
       widgetStyle: "chips"
+    }),
+    preset({
+      id: "liquid", name: "Liquid", category: "classic", group: "essentials",
+      description: "A centered glass pill with a bright rim and a tinted reflection",
+      width: 68, height: 30, radius: 28, innerPadding: 14, sectionGap: 16, contrast: 1.38,
+      bezel: "glass", bezelStrength: 0.74, blur: true, backgroundAlpha: 0.72,
+      border: "subtle", borderAlpha: 0.16, shadow: true, shadowStrength: 0.32
+    }),
+    preset({
+      id: "crystal", name: "Crystal", category: "classic", group: "essentials", mode: "islands",
+      description: "Separate glass islands with bright edges and soft shadows",
+      height: 30, radius: 20, sectionGap: 12, innerPadding: 14, contrast: 1.38,
+      bezel: "glass", bezelStrength: 0.66, blur: true, backgroundAlpha: 0.74,
+      border: "subtle", borderAlpha: 0.16, shadow: true, shadowStrength: 0.30
     })
-  ]
+  ].concat(TEXTURE_ART_IDS.map(signaturePreset), [
+    // Wild Craft (bespoke procedural still art)
+    preset({
+      id: "matrix", name: "Matrix", category: "wild", group: "wild", art: "matrix",
+      description: "Green digital rain with a dark strip behind the widgets",
+      height: 30, edgeMargin: 6, sideMargin: 10, innerPadding: 12, radius: 2,
+      backgroundAlpha: 0.98, customForeground: artworkInk("matrix"),
+      border: "none", borderAlpha: 0.0, borderWidth: 0
+    }),
+    preset({
+      id: "runeforge", name: "Runeforge", category: "wild", group: "wild", art: "runeforge",
+      description: "Brass runes and ivory lettering on dark stone",
+      height: 32, edgeMargin: 6, sideMargin: 10, innerPadding: 14, radius: 0,
+      backgroundAlpha: 0.98,
+      border: "none", borderAlpha: 0.0, borderWidth: 0
+    }),
+    preset({
+      id: "amiga", name: "Amiga", category: "wild", group: "wild", art: "amiga",
+      description: "Workbench blue with a checkered ball and orange pinstripe",
+      height: 30, edgeMargin: 4, sideMargin: 8, innerPadding: 12, radius: 0,
+      backgroundAlpha: 0.98, customForeground: artworkInk("amiga"),
+      border: "none", borderAlpha: 0.0, borderWidth: 0
+    })
+  ])
 }
 
 // Omarchy's own bar, as it ships: a flat strip along the edge in the theme's
@@ -1098,13 +1231,20 @@ function parseToml(text, fallbackId, source, lookup) {
 }
 
 // Disambiguates an existing user skin file whose filename slug collides with a
-// reserved built-in action id ("standard", "theme", "theme-skin", "draft").
-function safeUserSlug(baseSlug, usedMap) {
+// reserved action id ("standard", "theme", "theme-skin", "draft"), a built-in
+// preset id, or a built-in alias so a user file never shadows a built-in card.
+function safeUserSlug(baseSlug, usedMap, builtinById) {
+  function isTaken(s) {
+    if (RESERVED_SKIN_IDS.indexOf(s) !== -1) return true
+    if (canonicalSkinId(s) !== s) return true
+    if (builtinById && hasOwn(builtinById, s)) return true
+    return false
+  }
   var slug = baseSlug
-  if (RESERVED_SKIN_IDS.indexOf(slug) === -1) return slug
+  if (!isTaken(slug)) return slug
   var candidate = (slug + "-saved").slice(0, 40)
   var n = 2
-  while (hasOwn(usedMap, candidate) || RESERVED_SKIN_IDS.indexOf(candidate) !== -1) {
+  while (hasOwn(usedMap, candidate) || isTaken(candidate)) {
     var suffix = "-" + n
     candidate = (slug + "-saved").slice(0, Math.max(1, 40 - suffix.length)) + suffix
     n++
@@ -1114,7 +1254,9 @@ function safeUserSlug(baseSlug, usedMap) {
 
 // Indexes all skin files first, then resolves `preset = "<id>"` inheritance
 // across the whole library in one pass (handling arbitrary file order,
-// multi-level chains, and cycles cleanly). Earlier rows win a slug clash.
+// multi-level chains, and cycles cleanly). Earlier rows win a slug clash;
+// if the primary row fails validation, a later fallback row (e.g. legacy dir)
+// for the same filename slug can still load.
 function parseSkinLibraryDetailed(rows, allowedDirs, builtinList) {
   var list = Array.isArray(rows) ? rows : []
   var builtins = Array.isArray(builtinList) ? builtinList : builtinSkins()
@@ -1133,7 +1275,8 @@ function parseSkinLibraryDetailed(rows, allowedDirs, builtinList) {
 
   var order = []
   var rawBySlug = Object.create(null)
-  var seenFileSlugs = Object.create(null)
+  var candidatesByFileSlug = Object.create(null)
+  var fileOrder = []
   var renamedIds = Object.create(null)
   var diagnostics = []
   var diagnosticFileCount = 0
@@ -1150,23 +1293,13 @@ function parseSkinLibraryDetailed(rows, allowedDirs, builtinList) {
     var slash = file.lastIndexOf("/")
     var baseName = slash >= 0 ? file.slice(slash + 1) : file
     var fileSlug = slugify(baseName.replace(/\.toml$/i, ""))
-    if (hasOwn(seenFileSlugs, fileSlug)) continue
     var extracted = extractSkinKvMapWithLines(row.text)
     if (!extracted) {
       var empty = String(row.text || "").trim() === ""
       pushDiagnostic({ path: file, errors: [{ line: 0, key: "", message: empty ? "File is empty" : "No [bar-skin] section found" }], adjustments: [] })
       continue
     }
-    // Only a file with a [bar-skin] section claims its name, so a broken copy
-    // never hides a working one in the other folder.
-    seenFileSlugs[fileSlug] = true
-    var slug = safeUserSlug(fileSlug, rawBySlug)
-    // A reserved name moved aside ("standard" -> "standard-saved") can meet a
-    // later file of that very name; the earlier row wins, as for any clash.
-    if (hasOwn(rawBySlug, slug)) continue
-    if (slug !== fileSlug) renamedIds[fileSlug] = slug
-    rawBySlug[slug] = {
-      slug: slug,
+    var candidate = {
       fileSlug: fileSlug,
       path: file,
       map: extracted.map,
@@ -1174,6 +1307,23 @@ function parseSkinLibraryDetailed(rows, allowedDirs, builtinList) {
       syntaxErrors: extracted.syntaxErrors,
       syntaxErrorCount: extracted.syntaxErrorCount
     }
+    if (hasOwn(candidatesByFileSlug, fileSlug)) {
+      candidatesByFileSlug[fileSlug].push(candidate)
+      continue
+    }
+    candidatesByFileSlug[fileSlug] = [candidate]
+    fileOrder.push(fileSlug)
+  }
+
+  // Reserve real filenames before assigning synthetic IDs. A pinned scan can
+  // visit liquid.toml before liquid-saved.toml or vice versa.
+  var taken = dict(candidatesByFileSlug)
+  for (var idx = 0; idx < fileOrder.length; idx++) {
+    var original = fileOrder[idx]
+    var slug = safeUserSlug(original, taken, builtinById)
+    taken[slug] = true
+    if (slug !== original) renamedIds[original] = slug
+    rawBySlug[slug] = candidatesByFileSlug[original]
     order.push(slug)
   }
 
@@ -1184,37 +1334,46 @@ function parseSkinLibraryDetailed(rows, allowedDirs, builtinList) {
     if (hasOwn(resolved, slug)) return resolved[slug]
     if (hasOwn(visiting, slug) || !hasOwn(rawBySlug, slug)) return null
     visiting[slug] = true
-    var entry = rawBySlug[slug]
-    var inspected = inspectKvMap(entry.map, entry.lineMap, slug, "user", function(parentId) {
-      var target = String(parentId || "").trim()
-      if (!target) return null
-      var targetSlug = slugify(target)
-      var parentKey = hasOwn(rawBySlug, target) ? target
-        : (hasOwn(rawBySlug, targetSlug) ? targetSlug
-        : (hasOwn(renamedIds, targetSlug) ? renamedIds[targetSlug] : ""))
-      if (parentKey && !hasOwn(visiting, parentKey)) {
-        var fromUser = resolveSlug(parentKey)
-        if (fromUser) return fromUser
+    var listForSlug = rawBySlug[slug]
+    var skin = null
+    for (var c = 0; c < listForSlug.length; c++) {
+      var entry = listForSlug[c]
+      var inspected = inspectKvMap(entry.map, entry.lineMap, slug, "user", function(parentId) {
+        var target = String(parentId || "").trim()
+        if (!target) return null
+        var targetSlug = slugify(target)
+        var directUser = hasOwn(rawBySlug, target) ? target
+          : (hasOwn(rawBySlug, targetSlug) ? targetSlug : "")
+        if (directUser && !hasOwn(visiting, directUser)) {
+          var fromUser = resolveSlug(directUser)
+          if (fromUser) return fromUser
+        }
+        var fromBuiltin = lookupBuiltin(target)
+        if (fromBuiltin) return fromBuiltin
+        var renamedKey = hasOwn(renamedIds, targetSlug) ? renamedIds[targetSlug] : ""
+        if (renamedKey && !hasOwn(visiting, renamedKey)) {
+          var fromRenamed = resolveSlug(renamedKey)
+          if (fromRenamed) return fromRenamed
+        }
+        return null
+      }, entry.syntaxErrors, entry.syntaxErrorCount)
+      if (inspected.errors.length > 0 || inspected.adjustments.length > 0) {
+        pushDiagnostic({
+          path: entry.path,
+          errors: inspected.errors,
+          adjustments: inspected.adjustments
+        })
       }
-      return lookupBuiltin(target)
-    }, entry.syntaxErrors, entry.syntaxErrorCount)
+      if (inspected.skin) {
+        skin = inspected.skin
+        skin.id = slug
+        skin.source = "user"
+        skin.path = entry.path
+        skin.category = skin.art !== "none" ? "wild" : "classic"
+        break
+      }
+    }
     delete visiting[slug]
-    if (inspected.errors.length > 0 || inspected.adjustments.length > 0) {
-      pushDiagnostic({
-        path: entry.path,
-        errors: inspected.errors,
-        adjustments: inspected.adjustments
-      })
-    }
-    var skin = inspected.skin
-    if (!skin) {
-      resolved[slug] = null
-      return null
-    }
-    skin.id = slug
-    skin.source = "user"
-    skin.path = entry.path
-    skin.category = skin.art !== "none" ? "wild" : "classic"
     resolved[slug] = skin
     return skin
   }
@@ -1510,22 +1669,10 @@ function serializeStateToml(activeSkinId, followTheme, draft, prefs, monitors, s
 // Parses Omarchy's active theme colors.toml into an ordered, deduplicated
 // array of { name, key, hex } entries (surfaces first, then semantic hues).
 function parseThemeColorsToml(text) {
-  var raw = String(text || "")
-  if (!raw.trim()) return []
+  return paletteFromMap(themeColorMap(text))
+}
 
-  var map = Object.create(null)
-  var lines = raw.split("\n")
-  for (var i = 0; i < lines.length; i++) {
-    var line = lines[i].trim()
-    if (!line || line.charAt(0) === "#" || line.charAt(0) === "[") continue
-    var m = line.match(/^([A-Za-z0-9_-]+)\s*=\s*(["'])(#?[0-9a-fA-F]{6})\2(?:\s*(?:#.*)?)?$/)
-    if (!m) continue
-    var key = m[1].toLowerCase()
-    if (isUnsafeKey(key)) continue
-    var hex = m[3].charAt(0) === "#" ? m[3].toLowerCase() : ("#" + m[3].toLowerCase())
-    map[key] = hex
-  }
-
+function paletteFromMap(map) {
   var order = [
     "darker_background", "dark_background", "background", "lighter_background",
     "selection", "muted", "dark_foreground", "foreground", "light_foreground", "bright_foreground",
@@ -1549,9 +1696,11 @@ function parseThemeColorsToml(text) {
 // so a "theme.<key>" reference resolves even when its hex repeats another.
 function themeColorMap(text) {
   var map = Object.create(null)
-  var lines = String(text || "").split("\n")
+  var raw = String(text || "")
+  if (raw.length > 1024 * 1024) return map
+  var lines = raw.split("\n")
   for (var i = 0; i < lines.length; i++) {
-    var m = lines[i].trim().match(/^([A-Za-z0-9_-]+)\s*=\s*(["'])(#?[0-9a-fA-F]{6})\2(?:\s*(?:#.*)?)?$/)
+    var m = lines[i].trim().match(/^([A-Za-z][A-Za-z0-9_]{0,31})\s*=\s*(["'])(#?[0-9a-fA-F]{6})\2\s*(?:#.*)?$/)
     if (!m) continue
     var key = m[1].toLowerCase()
     if (isUnsafeKey(key)) continue
@@ -1606,6 +1755,8 @@ function stateToJson(activeSkinId, followTheme, draft, prefs, monitors, standard
   if (extra.studioButtonPlaced) out.studioButtonPlaced = true
   var preBlur = sanitizeBarBackground(extra.preBlurBackground)
   if (preBlur) out.preBlurBackground = preBlur
+  var pv = Number(extra.presetsVersion)
+  if (isFinite(pv) && pv >= 1) out.presetsVersion = Math.floor(pv)
   var mons = {}
   var any = false
   for (var screen in (monitors || {})) {
@@ -1670,6 +1821,8 @@ function stateFromJson(obj, lookup) {
     standard: parseBool(o.standard, false),
     studioButtonPlaced: parseBool(o.studioButtonPlaced, false),
     preBlurBackground: typeof o.preBlurBackground === "string" ? sanitizeBarBackground(o.preBlurBackground) : "",
+    presetsVersion: (typeof o.presetsVersion === "number" && isFinite(o.presetsVersion) && o.presetsVersion >= 1)
+      ? Math.floor(o.presetsVersion) : 1,
     prefs: normalizePrefs(o),
     monitors: {},
     draft: null,
@@ -1751,7 +1904,16 @@ if (typeof module !== "undefined") {
     parseFromShellValues: parseFromShellValues,
     inspectShellValues: inspectShellValues,
     RESERVED_SKIN_IDS: RESERVED_SKIN_IDS,
+    TEXTURE_WIDTH: TEXTURE_WIDTH,
+    TEXTURE_HEIGHT: TEXTURE_HEIGHT,
+    TEXTURE_ART_IDS: TEXTURE_ART_IDS,
+    isTextureArt: isTextureArt,
+    textureArtMeta: textureArtMeta,
+    artworkInk: artworkInk,
+    endLimit: endLimit,
+    withArtwork: withArtwork,
     SKIN_FORMAT_VERSION: SKIN_FORMAT_VERSION,
+    PRESETS_VERSION: PRESETS_VERSION,
     sanitizeMd5: sanitizeMd5,
     sanitizeBarBackground: sanitizeBarBackground,
     isReservedSkinId: isReservedSkinId,
@@ -1763,6 +1925,7 @@ if (typeof module !== "undefined") {
     serializeStateToml: serializeStateToml,
     normalizePrefs: normalizePrefs,
     parseThemeColorsToml: parseThemeColorsToml,
+    paletteFromMap: paletteFromMap,
     themeColorMap: themeColorMap,
     canonicalSkinId: canonicalSkinId,
     skinToJson: skinToJson,

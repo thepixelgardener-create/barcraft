@@ -1,8 +1,9 @@
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import "SkinParser.js" as SkinParser
 
-// Art renderer for crafted bar skins ("matrix", "runeforge", "amiga").
+// Art renderer for crafted bar skins (Wild Craft still art & sculpted frames).
 // Still artwork: painted once per resize/color change, zero per-frame redraws,
 // keeping strong contrast behind every hosted bar widget.
 Item {
@@ -13,19 +14,35 @@ Item {
   property string customBackground: ""
   property string customAccent: ""
   property real contrast: 1.0
+  property real backgroundAlpha: 0.94
+  property string position: "top"
   property bool vertical: false
   property real cornerRadius: Style.space(10)
 
-  readonly property int leftContentInset: !vertical
-    ? (art === "amiga" ? Style.space(26) : (art === "runeforge" || art === "matrix" ? Style.space(20) : 0))
-    : 0
-  readonly property int rightContentInset: !vertical
-    ? (art === "amiga" ? Style.space(26) : (art === "runeforge" || art === "matrix" ? Style.space(20) : 0))
-    : 0
+  readonly property var texMeta: SkinParser.textureArtMeta(art)
+  readonly property bool isTextureArt: texMeta !== null
+
+  // Insets follow the rotated artwork. Signature metadata is measured at
+  // the default 30px thickness, so scale with the actual bar (or thumbnail).
+  readonly property real artScale: (vertical ? width : height) / 30
+  readonly property int endLimit: SkinParser.endLimit(vertical ? height : width)
+  readonly property int craftInset: art === "amiga" ? Math.min(30, Math.round(30 * artScale) + 2)
+    : (art === "runeforge" ? 24 : (art === "matrix" ? 18 : 0))
+  // The compact layout measures intrinsic insets before it knows its length.
+  readonly property int naturalStart: isTextureArt ? Math.round(texMeta.left * artScale) : craftInset
+  readonly property int naturalEnd: isTextureArt ? Math.round(texMeta.right * artScale) : craftInset
+  readonly property int startInset: isTextureArt ? Math.min(endLimit, naturalStart) : naturalStart
+  readonly property int endInset: isTextureArt ? Math.min(endLimit, naturalEnd) : naturalEnd
 
   readonly property bool useTintedPalette: themeTint || customBackground !== "" || customAccent !== ""
-  readonly property color bg: customBackground !== "" ? Qt.color(customBackground) : Commons.Color.bar.background
-  readonly property color fg: Commons.Color.bar.text
+  // The craft palette uses luminous lettering. On a light desktop borrow
+  // the theme hue for the metal, keeping an explicit background untouched.
+  readonly property color bg: {
+    if (customBackground !== "") return Qt.color(customBackground)
+    var base = Commons.Color.bar.background
+    var value = Math.max(base.r, base.g, base.b)
+    return value > 0.30 ? Qt.darker(base, value / 0.30) : base
+  }
   readonly property color acc: customAccent !== "" ? Qt.color(customAccent) : Commons.Color.accent
 
   visible: art !== "" && art !== "none"
@@ -38,11 +55,19 @@ Item {
   // when art is "none"), freeing the 2D backing store immediately when turned off.
   Loader {
     id: artLoader
-    anchors.fill: parent
+    // Paint each craft at its intended aspect ratio before rotating it.
+    // SignatureSurface already rotates its own caps and texture together.
+    readonly property bool turn: root.vertical && !root.isTextureArt
+    anchors.centerIn: parent
+    width: turn ? root.height : root.width
+    height: turn ? root.width : root.height
+    rotation: turn ? 90 : 0
     active: root.visible && width >= 4 && height >= 4
-    sourceComponent: root.art === "matrix" ? matrixComponent
+    opacity: Math.max(0, Math.min(1, root.backgroundAlpha))
+    sourceComponent: root.isTextureArt ? textureComponent
+      : (root.art === "matrix" ? matrixComponent
       : (root.art === "runeforge" ? runeComponent
-      : (root.art === "amiga" ? amigaComponent : null))
+      : (root.art === "amiga" ? amigaComponent : null)))
   }
 
   // =========================================================================
@@ -158,7 +183,7 @@ Item {
         var isHeroCol = (seed % 7) === 1
         var headRow = seed % (rows + 2)
         // Slightly calmer in the middle so widgets stay crisp, brighter at edges
-        var edgeFrac = Math.min(col, cols - 1 - col) / Math.max(1, cols * 0.15)
+        var edgeFrac = Math.min(col, cols - 1 - col) / Math.max(1, cols * 0.06)
         var edgeBoost = edgeFrac < 1 ? (1.28 - 0.28 * edgeFrac) : 1.0
         for (var row = 0; row < rows; row++) {
           var dist = headRow - row
@@ -182,6 +207,15 @@ Item {
           ctx.fillText(ch, xPos, yPos)
         }
       }
+
+      // Keep the rain bright at the rails, muted directly behind the text.
+      var lane = ctx.createLinearGradient(0, 0, 0, h)
+      lane.addColorStop(0.06, root.rgba(matrixCanvas.crtBg, 0))
+      lane.addColorStop(0.29, root.rgba(matrixCanvas.crtBg, 0.47))
+      lane.addColorStop(0.71, root.rgba(matrixCanvas.crtBg, 0.47))
+      lane.addColorStop(0.94, root.rgba(matrixCanvas.crtBg, 0))
+      ctx.fillStyle = lane
+      ctx.fillRect(0, 0, w, h)
 
       // Vertical CRT aperture-grille shadow mask + horizontal scanlines
       if (!compact) {
@@ -578,8 +612,8 @@ Item {
       // Workbench Blue body with classic OCS/ECS copper-bar sheen band
       var copper = ctx.createLinearGradient(0, 0, 0, h)
       copper.addColorStop(0.0, String(amigaCanvas.wbBlueTop))
-      copper.addColorStop(0.24, root.rgba(Qt.lighter(amigaCanvas.wbBlueTop, 1.18), 0.99))
-      copper.addColorStop(0.45, String(amigaCanvas.wbBlueMid))
+      copper.addColorStop(0.12, root.rgba(Qt.lighter(amigaCanvas.wbBlueTop, 1.12), 0.99))
+      copper.addColorStop(0.36, String(amigaCanvas.wbBlueMid))
       copper.addColorStop(1.0, String(amigaCanvas.wbBlueBot))
       ctx.fillStyle = copper
       ctx.fillRect(0, 0, w, h)
@@ -590,8 +624,8 @@ Item {
 
       // Classic Workbench titlebar double-pinstripe drag texture along outer flanks
       if (!compact && w > 220) {
-        var stripeY1 = Math.round(h * 0.34)
-        var stripeY2 = Math.round(h * 0.66)
+        var stripeY1 = 4
+        var stripeY2 = h - 6
         var flankW = Math.min(34, Math.floor(w * 0.04))
         var leftStart = h + 4
         var rightEnd = w - h - 4
@@ -733,6 +767,18 @@ Item {
         ctx.fillRect(w - 8, tcy - 1, 4, 3.5)
       }
       }
+    }
+  }
+
+  Component {
+    id: textureComponent
+
+    SignatureSurface {
+      art: root.art
+      vertical: root.vertical
+      cornerRadius: root.cornerRadius
+      tint: root.themeTint || root.customAccent !== ""
+        ? Qt.rgba(root.acc.r, root.acc.g, root.acc.b, 0.16) : "transparent"
     }
   }
 }

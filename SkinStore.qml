@@ -124,24 +124,35 @@ Item {
       property var callback: null
       property bool finished: false
       function start() {
-        proc.running = true
         watchdog.start()
+        proc.running = true
       }
       function finish(code) {
         if (finished) return
         finished = true
         watchdog.stop()
-        if (callback) callback(code)
+        cleanupGuard.stop()
         destroy()
+        if (callback) callback(code)
+      }
+      function requestStop() {
+        if (finished) return
+        // A swap can defer TERM. Wait for its actual exit before a callback
+        // rescans or starts another edit, with a bound for unresponsive jobs.
+        cleanupGuard.start()
+        proc.running = false
       }
       Timer {
         id: watchdog
         interval: 8000
         repeat: false
-        onTriggered: {
-          proc.running = false
-          job.finish(-1)
-        }
+        onTriggered: job.requestStop()
+      }
+      Timer {
+        id: cleanupGuard
+        interval: 30000
+        repeat: false
+        onTriggered: job.finish(-1)
       }
       Process {
         id: proc
@@ -152,7 +163,7 @@ Item {
           write(String(job.input))
           stdinEnabled = false
         }
-        onExited: function(code, status) { job.finish(code) }
+        onExited: function(code, status) { job.finish(status === 0 ? code : -1) }
       }
     }
   }
@@ -201,9 +212,9 @@ Item {
         } else if (code === 6) {
           console.warn("Barcraft: did not write " + filePath + " because this system cannot swap files atomically (needs coreutils 9.5+ and a filesystem with rename-exchange)")
         } else if (code === -1) {
-          // Watchdog fired: the swap may still finish on disk, so rescan to reconcile.
+          // A terminated process may already have swapped the file.
           store.rescan()
-          console.warn("Barcraft: write timed out for " + filePath + "; rescanning to reconcile disk state")
+          console.warn("Barcraft: write interrupted for " + filePath + "; rescanning to reconcile disk state")
         } else if (code !== 3) {
           console.warn("Barcraft: could not write " + filePath + " (code " + code + ")")
         }
@@ -278,9 +289,17 @@ Item {
       }
 
       function maybeFinish() {
-        if (finished || !streamDone || !procExited) return
+        if (finished) {
+          if (procExited) {
+            readCleanupGuard.stop()
+            destroy()
+          }
+          return
+        }
+        if (!streamDone || !procExited) return
         finished = true
         readWatchdog.stop()
+        readCleanupGuard.stop()
         // READ_FILE_SCRIPT already rejects files exceeding MAX_READ_FILE_BYTES
         // in bytes before writing stdout; keep a QML-side guard as well.
         var overflow = exitCode === 0 && captured.length > OmarchyFiles.MAX_READ_FILE_BYTES
@@ -296,10 +315,17 @@ Item {
         onTriggered: {
           if (reader.finished) return
           reader.finished = true
-          readProc.running = false
           if (reader.callback) reader.callback("error", "")
-          reader.destroy()
+          readProc.running = false
+          if (!reader.procExited) readCleanupGuard.start()
         }
+      }
+
+      Timer {
+        id: readCleanupGuard
+        interval: 30000
+        repeat: false
+        onTriggered: if (!reader.procExited) reader.destroy()
       }
 
       Process {
@@ -531,20 +557,27 @@ Item {
             return
           }
           var parsed = JSON.parse(text)
-          var rows = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.rows) ? parsed.rows : [])
-          var truncated = (!Array.isArray(parsed) && parsed && Number(parsed.truncated) > 0)
-            ? Math.floor(Number(parsed.truncated)) : 0
+          var dirs = [store.userSkinsDir, store.legacySkinsDir]
+          var rows = parsed && parsed.rows
+          if (!Array.isArray(rows) || rows.length > OmarchyFiles.MAX_SCANNED_SKINS
+              || !Number.isInteger(parsed.truncated) || parsed.truncated < 0 || parsed.truncated > 1000)
+            throw new Error("invalid skin scan summary")
           var hashes = {}
           for (var i = 0; i < rows.length; i++) {
             var r = rows[i]
-            // The scan's hash is of the bytes on disk, which is what saves
-            // compare against; jq's text differs for non-UTF-8 files.
-            if (r && r.path && typeof r.text === "string")
-              hashes[r.path] = (typeof r.hash === "string" && /^[0-9a-f]{32}$/.test(r.hash)) ? r.hash : Qt.md5(r.text)
+            // Only a raw-byte hash can authorize overwrites. jq may have
+            // replaced invalid UTF-8 while decoding the display text.
+            if (!r || typeof r.path !== "string" || !SkinParser.isSafeSkinPath(r.path, dirs)
+                || typeof r.text !== "string" || r.text.length > OmarchyFiles.MAX_SKIN_FILE_BYTES
+                || typeof r.hash !== "string" || !/^[0-9a-f]{32}$/.test(r.hash)
+                || Object.prototype.hasOwnProperty.call(hashes, r.path))
+              throw new Error("invalid skin scan entry")
+            hashes[r.path] = r.hash
           }
+          var res = SkinParser.parseSkinLibraryDetailed(rows, dirs, store.builtinSkins)
+          var truncated = parsed.truncated
           store.skinHashes = store._mergeScanHashes(hashes)
           store.truncatedSkinCount = truncated
-          var res = SkinParser.parseSkinLibraryDetailed(rows, [store.userSkinsDir, store.legacySkinsDir], store.builtinSkins)
           store.lastDiagnostics = res.diagnostics
           store.skinsScanned(res.skins, res.diagnostics, res.renamedIds, truncated)
         } catch (e) {

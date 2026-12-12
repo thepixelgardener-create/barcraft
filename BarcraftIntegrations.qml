@@ -47,11 +47,14 @@ Item {
       [parent + ".standard", { icon: "󰍜", label: strings.t("label.standard"), checked: check("standard"), action: "omarchy-shell barcraft setSkin standard" }]
     ]
     if (engine.themeSkin) rows.push([parent + ".theme", { icon: "󰏘", label: strings.t("card.theme"), checked: check("theme"), action: "omarchy-shell barcraft setSkin theme" }])
-    var builtins = engine.builtinSkins || []
+    // Keep the Omarchy menu focused on Studio, Standard, Theme, and Essentials
+    // so each row's `omarchy-shell -q barcraft current` check stays fast even
+    // as the preset library grows; full gallery lives in Studio.
+    var builtins = engine.essentialsSkins || []
     for (var i = 0; i < builtins.length; i++) {
       var b = builtins[i]
-      if (!/^[a-z0-9_-]+$/.test(String(b.id || ""))) continue
-      rows.push([parent + "." + b.id, { icon: b.category === "wild" ? "󰏘" : "󰍜", label: b.name, checked: check(b.id), action: "omarchy-shell barcraft setSkin " + OmarchyFiles.shellQuoteSingle(b.id) }])
+      if (!b || b.source !== "builtin" || b.group !== "essentials" || typeof b.id !== "string" || !/^[a-z0-9][a-z0-9_-]{0,39}$/.test(b.id)) continue
+      rows.push([parent + "." + b.id, { icon: pill, label: b.name, checked: check(b.id), action: "omarchy-shell barcraft setSkin " + OmarchyFiles.shellQuoteSingle(b.id) }])
     }
     return rows
   }
@@ -87,11 +90,18 @@ Item {
     _menuSyncAgain = false
     var want = !!(engine && engine.prefs && engine.prefs.omarchyMenu)
 
+    var conflict = false
     store.editSharedFile(menuExtensionPath, function(current) {
       if (!want && current.indexOf("barcraft:begin") < 0) return null
-      return OmarchyFiles.applyMenuBlock(current, want ? integrations.menuEntries() : null)
-    }, function() {
+      var next = OmarchyFiles.menuEdit(current, want ? integrations.menuEntries() : null)
+      conflict = next === null
+      return next
+    }, function(ok) {
       integrations._menuSyncBusy = false
+      if (conflict || !ok) {
+        console.warn("Barcraft: could not safely update " + integrations.menuExtensionPath)
+        integrations.notice("status.menuConflict", "", true)
+      }
       if (integrations._menuSyncAgain) Qt.callLater(integrations.syncMenu)
     })
   }
@@ -236,19 +246,19 @@ Item {
   }
 
   function requestPluginUpdate() {
-    engine.runCommand(["omarchy-launch-floating-terminal-with-presentation", "omarchy plugin update thepixelgardener.barcraft"])
+    engine.launchApp(["omarchy-launch-floating-terminal-with-presentation", "omarchy plugin update thepixelgardener.barcraft"])
   }
 
   function openRepository() {
-    engine.runCommand(["xdg-open", repositoryUrl])
+    engine.launchApp(["xdg-open", repositoryUrl])
   }
 
   function openIssues() {
-    engine.runCommand(["xdg-open", issuesUrl])
+    engine.launchApp(["xdg-open", issuesUrl])
   }
 
   function openShareSkins() {
-    engine.runCommand(["xdg-open", shareSkinsUrl])
+    engine.launchApp(["xdg-open", shareSkinsUrl])
   }
 
   Timer {

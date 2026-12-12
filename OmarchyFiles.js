@@ -38,6 +38,7 @@
 // SIGKILL can still stop it there, and that leaves the previous version in a
 // .barcraft.XXXXXX file beside the target: nothing is deleted.
 var FILE_GUARDS =
+  "rollback_inode=; " +
   "md5() { md5sum | cut -d' ' -f1; }; " +
   "md5f() { if command -v timeout >/dev/null 2>&1; then timeout -s KILL 5 md5sum -- \"$1\" 2>/dev/null; else md5sum -- \"$1\" 2>/dev/null; fi | sed 's/^\\\\//; s/ .*//'; }; " +
   "has() { [ -n \"$2\" ] && [ ! -L \"$1\" ] && [ -f \"$1\" ] && [ \"$(md5f \"$1\")\" = \"$2\" ]; }; " +
@@ -87,13 +88,15 @@ var FILE_GUARDS =
   "    [ ! -L \"$1\" ] && [ -f \"$1\" ] && return 1; " +
   "    return 3; " +
   "  fi; " +
-  "  if ! held \"$aside\" && has \"$aside\" \"$2\" && { [ -z \"$3\" ] || [ \"$(perm \"$aside\")\" = \"$3\" ]; }; then " +
+  // Rollback may only remove the inode we linked, even if a different
+  // writer saved identical bytes and permissions before the move aside.
+  "  if { [ -z \"$rollback_inode\" ] || [ \"$aside\" -ef \"$rollback_inode\" ]; } && ! held \"$aside\" && has \"$aside\" \"$2\" && { [ -z \"$3\" ] || [ \"$(perm \"$aside\")\" = \"$3\" ]; }; then " +
   "    if [ -n \"$4\" ]; then " +
   // Copy verified metadata onto Barcraft's private hard link ($tmp), never
   // $dest ($7) by path, and only while $dest still points to our unmodified,
   // unheld inode. If $dest was replaced or edited concurrently, restore $old
   // and return 7 so the caller leaves $dest alone and reports a conflict (3).
-  "      if ! { [ \"$4\" -ef \"$7\" ] && [ ! -L \"$4\" ] && ! held \"$4\" && has \"$4\" \"$5\" && [ \"$(perm \"$4\")\" = \"$6\" ]; }; then " +
+  "      if ! { [ ! -L \"$7\" ] && [ \"$4\" -ef \"$7\" ] && [ ! -L \"$4\" ] && ! held \"$4\" && has \"$4\" \"$5\" && [ \"$(perm \"$4\")\" = \"$6\" ]; }; then " +
   "        ln -P -T -- \"$aside\" \"$1\" 2>/dev/null || { trap - HUP INT TERM; return 5; }; " +
   "        rm -f -- \"$aside\"; trap - HUP INT TERM; return 7; " +
   "      fi; " +
@@ -101,7 +104,7 @@ var FILE_GUARDS =
   "        ln -P -T -- \"$aside\" \"$1\" 2>/dev/null || { trap - HUP INT TERM; return 5; }; " +
   "        rm -f -- \"$aside\"; trap - HUP INT TERM; return 1; " +
   "      fi; " +
-  "      if ! { [ \"$4\" -ef \"$7\" ] && ! held \"$4\" && has \"$4\" \"$5\"; }; then " +
+  "      if ! { [ ! -L \"$7\" ] && [ \"$4\" -ef \"$7\" ] && ! held \"$4\" && has \"$4\" \"$5\"; }; then " +
   "        ln -P -T -- \"$aside\" \"$1\" 2>/dev/null || { trap - HUP INT TERM; return 5; }; " +
   "        rm -f -- \"$aside\"; trap - HUP INT TERM; return 7; " +
   "      fi; " +
@@ -137,7 +140,7 @@ var WRITE_FILE_SCRIPT =
   // only while it is still exactly what Barcraft wrote.
   "rollback() { " +
   "  if [ \"$noclobber\" = 1 ]; then " +
-  "    take \"$dest\" \"$want\"; " +
+  "    rollback_inode=$tmp; take \"$dest\" \"$want\" \"$tmp_perm\"; " +
   "    case $? in 0|2) exit \"$1\" ;; esac; " +
   "  fi; " +
   "  exit 4; " +
@@ -220,7 +223,7 @@ var WRITE_FILE_SCRIPT =
 // Removes skin files given as PATH MD5 pairs, each only while it is still the
 // version Barcraft last scanned or wrote (see `take` in FILE_GUARDS). A file
 // with no recorded MD5 is one Barcraft never read, so it is kept.
-// Exit codes (the highest wins): 0 removed or already absent, 1 failed,
+// Exit codes (priority 5, 1, 3, 0): 0 removed or already absent, 1 failed,
 //   3 changed since Barcraft read it, unknown, or not a regular file (kept),
 //   5 changed while the path was created again; the changed version is kept
 //     beside it as .barcraft.XXXXXX
@@ -235,7 +238,9 @@ var REMOVE_SKIN_FILES_SCRIPT =
   "  elif [ -e \"$p\" ] || [ -L \"$p\" ]; then r=3; " +
   "  else r=0; fi; " +
   "  [ \"$r\" = 2 ] && r=0; " +
-  "  [ \"$r\" -gt \"$rc\" ] && rc=$r; " +
+  "  if [ \"$r\" = 5 ]; then rc=5; " +
+  "  elif [ \"$r\" = 1 ] && [ \"$rc\" != 5 ]; then rc=1; " +
+  "  elif [ \"$r\" = 3 ] && [ \"$rc\" = 0 ]; then rc=3; fi; " +
   "done; " +
   "exit \"$rc\""
 
@@ -277,8 +282,11 @@ var READ_FILE_HASH_SCRIPT =
   "[ ! -L \"$p\" ] && [ -f \"$p\" ] && [ -r \"$p\" ] || exit 4; " +
   "size=$(stat -c %s -- \"$p\" 2>/dev/null || echo " + (MAX_READ_FILE_BYTES + 1) + "); " +
   "[ \"$size\" -le " + MAX_READ_FILE_BYTES + " ] || exit 4; " +
-  "if command -v timeout >/dev/null 2>&1; then timeout -s KILL 5 md5sum -- \"$p\" 2>/dev/null; " +
-  "else md5sum -- \"$p\" 2>/dev/null; fi | sed 's/^\\\\//; s/ .*//'"
+  "if command -v timeout >/dev/null 2>&1; then out=$(timeout -s KILL 5 md5sum -- \"$p\" 2>/dev/null) || exit 4; " +
+  "else out=$(md5sum -- \"$p\" 2>/dev/null) || exit 4; fi; " +
+  "h=$(printf '%s\\n' \"$out\" | sed 's/^\\\\//; s/ .*//'); " +
+  "[ \"${#h}\" -eq 32 ] || exit 4; " +
+  "printf '%s\\n' \"$h\""
 
 var MAX_SCANNED_SKINS = 200
 var MAX_SKIN_FILE_BYTES = 32768
@@ -297,15 +305,16 @@ var SCAN_SKINS_SCRIPT =
   "  n=0; skipped=0; looked=0; pinning=1; seen=\"$nl\"; " +
   "  emit() { " +
   "    f=$1; " +
+  "    [ -e \"$f\" ] || [ -L \"$f\" ] || return 0; " +
+  "    case \"$seen\" in *\"$nl$f$nl\"*) return 0 ;; esac; " +
+  "    [ \"$pinning\" = 1 ] && seen=\"$seen$f$nl\"; " +
+  "    looked=$((looked + 1)); " +
   "    base=${f##*/}; " +
   "    case \"$base\" in [A-Za-z0-9]*.[Tt][Oo][Mm][Ll]) ;; *) return 0 ;; esac; " +
   "    stem=${base%.*}; " +
   "    [ \"${#stem}\" -le 64 ] || return 0; " +
   "    case \"$stem\" in *[!A-Za-z0-9_-]*) return 0 ;; esac; " +
   "    [ ! -L \"$f\" ] && [ -f \"$f\" ] && [ -r \"$f\" ] || return 0; " +
-  "    case \"$seen\" in *\"$nl$f$nl\"*) return 0 ;; esac; " +
-  "    [ \"$pinning\" = 1 ] && seen=\"$seen$f$nl\"; " +
-  "    looked=$((looked + 1)); " +
   "    size=$(stat -c %s -- \"$f\" 2>/dev/null || echo 999999); " +
   "    [ \"$size\" -le " + MAX_SKIN_FILE_BYTES + " ] || return 0; " +
   "    if [ \"$n\" -ge \"$limit\" ]; then " +
@@ -313,30 +322,42 @@ var SCAN_SKINS_SCRIPT =
   "      return 0; " +
   "    fi; " +
   "    head -c " + (MAX_SKIN_FILE_BYTES + 1) + " -- \"$f\" > \"$tmp\" 2>/dev/null || return 0; " +
-  "    h=$(md5sum < \"$tmp\"); h=${h%% *}; " +
-  "    row=$(jq -Rsc --arg path \"$f\" --arg hash \"$h\" 'if utf8bytelength <= " + MAX_SKIN_FILE_BYTES + " then {path: $path, hash: $hash, text: .} else empty end' < \"$tmp\"); " +
+  "    h=$(md5sum < \"$tmp\") || exit 1; h=${h%% *}; " +
+  "    case $h in *[!0-9a-f]*) exit 1 ;; esac; [ \"${#h}\" = 32 ] || exit 1; " +
+  "    row=$(jq -Rsc --arg path \"$f\" --arg hash \"$h\" 'if utf8bytelength <= " + MAX_SKIN_FILE_BYTES + " then {path: $path, hash: $hash, text: .} else empty end' < \"$tmp\") || exit 1; " +
   "    [ -n \"$row\" ] || return 0; " +
   "    printf '%s\\n' \"$row\"; " +
   "    n=$((n + 1)); " +
   "  }; " +
-  "  for slug in \"$@\"; do " +
-  "    [ -n \"$slug\" ] || continue; " +
-  "    [ -n \"$userdir\" ] && emit \"$userdir/$slug.toml\"; " +
-  "    [ -n \"$legacydir\" ] && emit \"$legacydir/$slug.toml\"; " +
+  "  emit_pin() { " +
+  "    pd=$1; ps=$2; " +
+  "    case $ps in [!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) return 0 ;; esac; " +
+  "    [ \"${#ps}\" -le 64 ] || return 0; " +
+  "    [ -n \"$pd\" ] && [ -d \"$pd\" ] && [ -n \"$ps\" ] || return 0; " +
+  "    if [ -e \"$pd/$ps.toml\" ] || [ -L \"$pd/$ps.toml\" ]; then emit \"$pd/$ps.toml\"; return 0; fi; " +
+  "    for pf in \"$pd/$ps\".[Tt][Oo][Mm][Ll]; do " +
+  "      [ -e \"$pf\" ] || [ -L \"$pf\" ] || continue; " +
+  "      emit \"$pf\"; " +
+  "    done; " +
+  "  }; " +
+  "  for d in \"$userdir\" \"$legacydir\"; do " +
+  "    [ -n \"$d\" ] && [ -d \"$d\" ] || continue; " +
+  "    for slug in \"$@\"; do emit_pin \"$d\" \"$slug\"; done; " +
   "  done; " +
   "  pinning=0; " +
   "  for d in \"$userdir\" \"$legacydir\"; do " +
   "    [ -n \"$d\" ] && [ -d \"$d\" ] || continue; " +
   "    for f in \"$d\"/*.[Tt][Oo][Mm][Ll]; do " +
+  "      [ -e \"$f\" ] || [ -L \"$f\" ] || continue; " +
   "      if [ \"$looked\" -ge \"$hard\" ]; then " +
-  "        [ -e \"$f\" ] || [ -L \"$f\" ] || continue; " +
   "        skipped=1000; break 2; " +
   "      fi; " +
   "      emit \"$f\"; " +
   "    done; " +
   "  done; " +
   "  printf '{\"__meta\":true,\"truncated\":%d}\\n' \"$skipped\"; " +
-  "} | jq -s '{rows: map(select(.__meta | not)), truncated: ((map(select(.__meta)) | last | .truncated) // 0)}'"
+  // Without pipefail, a failed producer would otherwise publish a partial library.
+  "} | jq -es 'if .[-1].__meta == true then {rows: .[:-1], truncated: .[-1].truncated} else error(\"incomplete skin scan\") end'"
 
 // ---------------------------------------------------------------------------
 // Post-update hook ownership & digest verification
@@ -477,9 +498,15 @@ function applyBarIconOverrides(text, scale) {
     return (k && tokenKeys.indexOf(k) !== -1) ? k : ""
   }
 
-  // Advances TOML multiline string delimiter state (""" or ''') across a line,
-  // skipping single-line strings and # comments outside multiline strings.
-  function scanMultilineState(line, mlDelim) {
+  function isRootBarDefinition(trimmed) {
+    return /^(?:bar|"bar"|'bar')\s*[.=]/.test(trimmed)
+  }
+
+  // Advances TOML multiline string delimiter and bracket/brace nesting state
+  // across a line, skipping single-line strings and # comments outside strings.
+  function scanTomlState(line, state) {
+    var mlDelim = state.ml
+    var depth = state.depth
     var j = 0
     var n = line.length
     while (j < n) {
@@ -508,20 +535,16 @@ function applyBarIconOverrides(text, scale) {
         j++
         continue
       }
+      if (ch === "[" || ch === "{") depth++
+      else if ((ch === "]" || ch === "}") && depth > 0) depth--
       j++
     }
-    return mlDelim
+    return { ml: mlDelim, depth: depth }
   }
 
   function ownedBarSectionHasUserLines(startIdx) {
-    var ml = ""
     for (var j = startIdx + 1; j < lines.length; j++) {
-      var ln = lines[j]
-      if (ml) {
-        ml = scanMultilineState(ln, ml)
-        return true
-      }
-      var t = ln.trim()
+      var t = lines[j].trim()
       if (!t) continue
       if (parseSectionHeader(t) !== null) break
       if (ownedTokenKey(t)) continue
@@ -533,19 +556,26 @@ function applyBarIconOverrides(text, scale) {
   var out = []
   var section = ""
   var barHeaderIndex = -1
+  var hasRootBarTable = false
+  var sawBar = false
   var userKeys = {}
   var droppedOwnedBar = false
-  var mlDelim = ""
+  var tomlState = { ml: "", depth: 0 }
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i]
-    if (mlDelim) {
+    if (tomlState.ml || tomlState.depth > 0) {
       out.push(line)
-      mlDelim = scanMultilineState(line, mlDelim)
+      tomlState = scanTomlState(line, tomlState)
       continue
     }
     var trimmed = line.trim()
     var sec = parseSectionHeader(trimmed)
     if (sec !== null) {
+      if (/^\[\[\s*(?:bar|"bar"|'bar')\s*\]\]/.test(trimmed)) return src
+      if (sec === "bar") {
+        if (sawBar || hasRootBarTable) return src
+        sawBar = true
+      }
       section = sec
       droppedOwnedBar = false
       if (section === "bar" && isOwnedBarHeader(trimmed)) {
@@ -561,6 +591,9 @@ function applyBarIconOverrides(text, scale) {
       if (section === "bar" && barHeaderIndex < 0) barHeaderIndex = out.length - 1
       continue
     }
+    if (section === "" && isRootBarDefinition(trimmed)) {
+      hasRootBarTable = true
+    }
     if (section === "bar") {
       if (droppedOwnedBar && trimmed === "") continue
       if (ownedTokenKey(trimmed)) continue
@@ -568,9 +601,10 @@ function applyBarIconOverrides(text, scale) {
       if (tk) userKeys[tk] = true
     }
     out.push(line)
-    mlDelim = scanMultilineState(line, mlDelim)
+    tomlState = scanTomlState(line, tomlState)
   }
 
+  if (tomlState.ml || tomlState.depth > 0) return src
   if (want) {
     var add = []
     for (var t = 0; t < tokenKeys.length; t++) {
@@ -581,6 +615,10 @@ function applyBarIconOverrides(text, scale) {
     if (add.length > 0) {
       if (barHeaderIndex >= 0) {
         out.splice.apply(out, [barHeaderIndex + 1, 0].concat(add))
+      } else if (hasRootBarTable) {
+        // Root-level `bar.*` or `bar = { ... }` already defines the `bar`
+        // table; appending `[bar]` would produce invalid duplicate-table TOML.
+        return src
       } else {
         while (out.length > 0 && out[out.length - 1].trim() === "") out.pop()
         if (out.length > 0) out.push("")
@@ -604,91 +642,101 @@ function applyBarIconOverrides(text, scale) {
 var MENU_BEGIN = "// barcraft:begin"
 var MENU_END = "// barcraft:end"
 
-function jsoncSignificant(text) {
-  var out = []
-  var i = 0
-  var n = text.length
-  while (i < n) {
-    var c = text.charAt(i)
-    if (c === "\"") {
-      out.push(i)
-      i++
-      while (i < n && text.charAt(i) !== "\"") {
-        if (text.charAt(i) === "\\") i++
-        i++
-      }
-      if (i < n) out.push(i)
-      i++
-      continue
-    }
-    if (c === "/" && text.charAt(i + 1) === "/") {
-      while (i < n && text.charAt(i) !== "\n") i++
-      continue
-    }
-    if (c === "/" && text.charAt(i + 1) === "*") {
-      var endComment = text.indexOf("*/", i + 2)
-      i = endComment < 0 ? n : endComment + 2
-      continue
-    }
-    if (!/\s/.test(c)) out.push(i)
-    i++
-  }
-  return out
-}
+var MENU_HEADER = MENU_BEGIN + " (added by Barcraft; turn \"Show in Omarchy menu\" off in Barcraft Studio to remove)"
 
-function applyMenuBlock(text, entries) {
-  var src = String(text || "")
-  var lines = src.length ? src.split("\n") : []
+// Scan JSONC without reformatting the user's comments or strings. Only claim
+// one complete, top-level block of the single-line entries we generate.
+// Reject ambiguous ownership instead of deleting a hand-written menu entry.
+function inspectMenu(text) {
+  var lines = text.split("\n")
   var kept = []
-  var inside = false
-  var inBlockComment = false
+  var json = []
+  var inside = false, seen = false, comment = false
+  var depth = 0, offset = 0, prev = -1, last = -1
   for (var i = 0; i < lines.length; i++) {
     var line = lines[i]
     var t = line.trim()
-    if (!inBlockComment && t.indexOf(MENU_BEGIN) === 0) {
-      if (inside) return src
-      inside = true
-      continue
-    }
-    if (!inBlockComment && t.indexOf(MENU_END) === 0) {
-      if (!inside) return src
-      inside = false
-      continue
-    }
-    if (!inside) kept.push(line)
-    // Track JSONC block comments across lines (skipping string literals and // comments).
-    var j = 0
-    while (j < line.length) {
-      var ch = line.charAt(j)
-      if (inBlockComment) {
-        if (ch === "*" && line.charAt(j + 1) === "/") { inBlockComment = false; j += 2; continue }
-        j++
+    if (!comment && depth === 1) {
+      if (t === MENU_BEGIN || t === MENU_HEADER) {
+        if (seen) return null
+        seen = inside = true
         continue
       }
-      if (ch === "\"") {
-        j++
-        while (j < line.length && line.charAt(j) !== "\"") {
+      if (t === MENU_END) {
+        if (!inside) return null
+        inside = false
+        continue
+      }
+      if (t.indexOf(MENU_BEGIN) === 0 || t.indexOf(MENU_END) === 0) return null
+    }
+    if (inside) {
+      if (!/^"appearance\.top-bar\.barcraft(?:\.[a-z0-9_-]+)?": \{.*\},$/.test(t)) return null
+      try {
+        var row = JSON.parse("{" + t.slice(0, -1) + "}")
+        if (Object.keys(row).length !== 1) return null
+      } catch (e) { return null }
+      continue
+    }
+    kept.push(line)
+    for (var j = 0; j < line.length; j++) {
+      var c = line.charAt(j)
+      if (comment) {
+        if (c === "*" && line.charAt(j + 1) === "/") { comment = false; j++ }
+        continue
+      }
+      if (/\s/.test(c)) continue
+      if (c === "/" && line.charAt(j + 1) === "/") break
+      if (c === "/" && line.charAt(j + 1) === "*") { comment = true; j++; continue }
+      if (c === '"') {
+        var start = j
+        while (++j < line.length && line.charAt(j) !== '"') {
           if (line.charAt(j) === "\\") j++
-          j++
         }
-        j++
-        continue
+        if (j >= line.length) return null
+        c = line.slice(start, j + 1)
+      } else if (c === "{" || c === "[") {
+        if (++depth > 64) return null
+      } else if (c === "}" || c === "]") {
+        if (--depth < 0) return null
+        if (json[json.length - 1] === ",") json.pop()
+      } else if (!/[:,]/.test(c)) {
+        // Keep adjacent scalar tokens separate across comments and whitespace.
+        var scalar = j
+        while (/[a-zA-Z0-9.+-]/.test(line.charAt(j + 1))) j++
+        c = " " + line.slice(scalar, j + 1) + " "
       }
-      if (ch === "/" && line.charAt(j + 1) === "/") break
-      if (ch === "/" && line.charAt(j + 1) === "*") { inBlockComment = true; j += 2; continue }
-      j++
+      json.push(c)
+      prev = last
+      last = offset + j
     }
+    offset += line.length + 1
   }
-  if (inside) return src
-  var body = kept.join("\n")
-  if (!entries || entries.length === 0) return body
-  if (!body.trim()) body = "{\n}\n"
+  if (inside || comment || depth !== 0 || json[0] !== "{") return null
+  try {
+    var menu = JSON.parse(json.join(""))
+    return { body: kept.join("\n"), close: last, prev: prev, menu: menu }
+  } catch (e) { return null }
+}
 
-  var sig = jsoncSignificant(body)
-  if (sig.length === 0) return src
-  var close = sig[sig.length - 1]
-  if (body.charAt(close) !== "}" || body.charAt(sig[0]) !== "{") return src
-  var prev = sig.length > 1 ? sig[sig.length - 2] : -1
+function applyMenuBlock(text, entries) {
+  var edit = menuEdit(text, entries)
+  return edit === null ? String(text || "") : edit
+}
+
+// null means a conflict. The caller can distinguish this from a menu that
+// already matches the requested state, and surface the conflict in Studio.
+function menuEdit(text, entries) {
+  var src = String(text || "")
+  if (!src.trim() && (!entries || !entries.length)) return src
+  var info = inspectMenu(src.trim() ? src : "{\n}\n")
+  if (!info) return null
+  var body = info.body
+  if (!entries || entries.length === 0) return body
+  for (var k = 0; k < entries.length; k++) {
+    if (Object.prototype.hasOwnProperty.call(info.menu, entries[k][0])) return null
+  }
+  var close = info.close
+  var prev = info.prev
   var head = body.slice(0, close)
   if (prev >= 0 && body.charAt(prev) !== "{" && body.charAt(prev) !== ",") {
     head = body.slice(0, prev + 1) + "," + body.slice(prev + 1, close)
@@ -697,7 +745,7 @@ function applyMenuBlock(text, entries) {
   while (endIdx > 0 && (head.charCodeAt(endIdx - 1) === 32 || head.charCodeAt(endIdx - 1) === 9)) endIdx--
   head = head.slice(0, endIdx)
   if (head.charAt(head.length - 1) !== "\n") head += "\n"
-  var block = ["  " + MENU_BEGIN + " (added by Barcraft; turn \"Show in Omarchy menu\" off in Barcraft Studio to remove)"]
+  var block = ["  " + MENU_HEADER]
   for (var e = 0; e < entries.length; e++) {
     block.push("  " + JSON.stringify(String(entries[e][0])) + ": " + JSON.stringify(entries[e][1]) + ",")
   }
@@ -758,6 +806,7 @@ if (typeof module !== "undefined") {
     legacyUpdateHookScripts: legacyUpdateHookScripts,
     applyBarIconOverrides: applyBarIconOverrides,
     applyMenuBlock: applyMenuBlock,
+    menuEdit: menuEdit,
     parseSemver: parseSemver,
     compareSemver: compareSemver,
     parseRemoteManifestVersion: parseRemoteManifestVersion
