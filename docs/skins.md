@@ -9,11 +9,19 @@ A Barcraft skin is a single `[bar-skin]` TOML block. Every skin is still (no loo
 The fastest way to build a skin is visually:
 
 1. Click the Barcraft pill on your bar (or run `omarchy-shell shell toggle thepixelgardener.barcraft`).
-2. Pick a starting preset in **Skins** (hover or move the keyboard cursor to preview live).
-3. Tune **Colors**, **Geometry**, **Surface**, and **Behavior** live on your bar.
+2. Pick a starting preset in **Skins → Full skin** (hover or move the keyboard cursor to preview live).
+3. Tune **Colors**, **Layout**, **Effects**, and **Behavior** live on your bar.
 4. Once you change something, a draft bar appears at the bottom of Studio. Enter a name there and press **Save**.
    Barcraft writes `~/.config/omarchy/bar/skins/<slug>.toml` and lists it under **Your skins**.
 5. Press **Copy** at the top of Studio to share a skin, or **Paste** to try one from your clipboard; **Undo paste** goes back. Shared skins collect in the pinned [Share your skin](https://github.com/thepixelgardener-create/barcraft/issues/4) thread.
+
+Choose **Skins → Artwork only** to try any of the 16 signatures or three Wild Craft designs on your current layout. The preview keeps your size, spacing, opacity and widget style. Artwork runs across the bar in one piece, even on an Islands layout. Choose **Clean** or press Delete on an artwork tile to restore the underlying layout, fill, border, shadow and bezel.
+
+Compact bars such as Liquid and Ethereal treat the selected length as a preference. They can grow to fit the outer widgets and the centered group, up to the space between the screen margins.
+
+Under **Colors**, use **Tint art with theme** or set **Icons** to **Auto** for the artwork’s recommended color. **Layout** shows width and height in the current orientation. **Effects** controls opacity, widget styling and blur, plus borders, shadows and bezels on clean bars. **Behavior** groups visibility, Omarchy integration and updates.
+
+If an assigned skin disappears, the display uses the main skin until the file becomes available again. Select that display and choose **Use main skin** to remove the saved assignment.
 
 ---
 
@@ -23,7 +31,7 @@ Drop any `.toml` file into `~/.config/omarchy/bar/skins/` (reloads automatically
 
 ### Shorthand (extend a built-in preset)
 
-Set `preset` to any built-in (`floating`, `islands`, `frosted`, `capsule`, `editorial`, `matrix`, `runeforge`, `amiga`, `statusline`) or saved skin ID and override only the keys you want to change:
+Set `preset` to any built-in — Essentials (`floating`, `islands`, `frosted`, `capsule`, `editorial`, `statusline`, `liquid`, `crystal`), Omarchy Signatures (`lumon`, `starship`, `gargantuan`, `retro-82`, `hackerman`, `jade-horse`, `kanagawa`, `farbenlehre`, `golden-spiral`, `fugue`, `matte-black`, `ristretto`, `ethereal`, `last-horizon`, `vantablack`, `tokyo-night`), or Wild Craft (`matrix`, `runeforge`, `amiga`) — or any saved skin ID and override only the keys you want to change:
 
 ```toml
 [bar-skin]
@@ -88,8 +96,8 @@ name              = "Islands"
 description       = "Separate floating pills for left, center, and right"
 preset            = "islands"        # optional base: any built-in or saved skin id
 mode              = "islands"        # edge | floating | islands
-art               = "none"           # none | matrix | runeforge | amiga
-theme-tint        = false            # recolor Wild Craft art with the active theme
+art               = "none"           # none | lumon | starship | gargantuan | retro-82 | hackerman | jade-horse | kanagawa | farbenlehre | golden-spiral | fugue | matte-black | ristretto | ethereal | last-horizon | vantablack | tokyo-night | matrix | runeforge | amiga
+theme-tint        = false            # tint signature or Wild Craft art with the theme
 bezel             = "none"           # none | raised | inset | ridge | glass
 bezel-strength    = 0.75             # 0.15 - 1.00
 contrast          = 1.00             # text & icon contrast, 0.50 - 1.50
@@ -134,13 +142,9 @@ accent-hairline   = true
 
 ---
 
-## Contributing new built-in presets or Wild Craft art
+## Contributing presets and artwork
 
-Want to add a preset or custom still artwork to Barcraft itself?
-
-1. **Preset only**: add a `preset({ ... })` entry to `builtinSkins()` in [`SkinParser.js`](../SkinParser.js), add localized descriptions to [`i18n/en.json`](../i18n/en.json) and [`i18n/de.json`](../i18n/de.json), and add a test in [`tests/skinparser.test.js`](../tests/skinparser.test.js).
-2. **Custom artwork (`art = "<id>"`)**:
-   - Register the art ID in `VALID_ARTS` in [`SkinParser.js`](../SkinParser.js).
-   - Add a static QML `Canvas` in [`BarArtLayer.qml`](../BarArtLayer.qml) that paints once on resize/theme/contrast change (zero timers, zero per-frame redraws) and respects `themeTint`.
-   - Expose the option in the **Craft Art** row of [`StudioContent.qml`](../StudioContent.qml) and add its `art.<id>` label in `i18n/*.json`.
-3. Run the test suite (`node tests/skinparser.test.js` and `omarchy plugin validate .`) before opening a PR.
+- For a standard preset, add a `preset({ ... })` entry in [SkinParser.js](../SkinParser.js) with its gallery group.
+- For a signature, add a 960×64 PNG under `assets/skins/<id>.png` and an entry in `TEXTURE_ART_META`. Set `cap` in source pixels and the left and right widget insets for a 30px bar. For optional details, put self-contained SVGs in `assets/skins/details/` and register their basenames as `startMark` or `endMark`. The latter mirrors the artwork. [SignatureSurface.qml](../SignatureSurface.qml) loads only registered IDs.
+- For procedural art, register the ID in `VALID_ARTS`, add a static canvas to [BarArtLayer.qml](../BarArtLayer.qml) and add a Wild Craft preset with the artwork ID in [SkinParser.js](../SkinParser.js).
+- Add the matching labels and descriptions to [English](../i18n/en.json) and [German](../i18n/de.json). Update the gallery tests and run the [CI checks](../.github/workflows/ci.yml) and `omarchy plugin validate .`.

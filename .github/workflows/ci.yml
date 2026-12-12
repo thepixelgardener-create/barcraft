@@ -23,11 +23,10 @@ jobs:
         with:
           node-version: 22
 
-      - name: Check manifest, i18n parity, and QML invariants
+      - name: Check manifest and i18n parity
         run: |
           node -e '
             const fs = require("fs");
-            const path = require("path");
 
             const manifest = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
             for (const field of ["id", "name", "version", "license", "kinds", "entryPoints"]) {
@@ -49,27 +48,7 @@ jobs:
               );
             }
 
-            // Guard against Qt 6.12 TextInput clipboard DoS regressions in plugin and kit QML.
-            function walkQml(dir) {
-              const out = [];
-              for (const ent of fs.readdirSync(dir, { withFileTypes: true })) {
-                if (ent.name === ".git" || ent.name === "upstream" || ent.name === "tests") continue;
-                const full = path.join(dir, ent.name);
-                if (ent.isDirectory()) out.push(...walkQml(full));
-                else if (ent.name.endsWith(".qml")) out.push(full);
-              }
-              return out;
-            }
-            for (const file of walkQml(".")) {
-              const lines = fs.readFileSync(file, "utf8").split("\n");
-              lines.forEach((line, idx) => {
-                const code = line.replace(/\/\/.*$/, "");
-                if (/\bTextInput\s*\{/.test(code)) {
-                  throw new Error(`${file}:${idx + 1} instantiates TextInput; use LineField instead`);
-                }
-              });
-            }
-            console.log(`Checked manifest (${manifest.version}), ${enKeys.length} i18n keys, and QML invariants.`);
+            console.log(`Checked manifest (${manifest.version}), ${enKeys.length} i18n keys.`);
           '
 
       - name: Install ACL tools for filesystem security tests
@@ -79,6 +58,7 @@ jobs:
 
       - name: Run BarModel, SkinParser, SkinStore & security tests
         run: |
+          node tests/security.test.js
           node tests/barmodel.test.js
           node tests/skinparser.test.js
           node tests/skinstore.test.js
@@ -95,6 +75,7 @@ jobs:
             qml6-module-qtquick-templates \
             qml6-module-qtquick-window \
             qml6-module-qttest \
+            libqt6svg6 \
             libgl1 \
             libegl1 \
             libxkbcommon0

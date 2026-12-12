@@ -32,7 +32,9 @@ Item {
   BorderSurface {
     id: surfaceFill
     anchors.fill: parent
-    color: surface.clear ? "transparent" : surface.look.surfaceColor
+    // When a gradient fill is active, keep BorderSurface's solid base transparent
+    // so translucent gradients aren't double-composited over a solid backdrop.
+    color: (surface.clear || surface.look.gradientActive) ? "transparent" : surface.look.surfaceColor
     borderSpec: surface.clear ? Border.none() : surface.look.surfaceBorderSpec
     radius: surface.cornerRadius
 
@@ -57,6 +59,7 @@ Item {
       strength: surface.look ? surface.look.bezelStrength : 0.75
       radius: parent.radius
       accentColor: surface.look ? surface.look.resolvedAccent : "white"
+      vertical: surface.vertical
     }
   }
 }

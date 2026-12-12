@@ -48,13 +48,16 @@ Item {
   }
 
   onActivate: if (studio) studio.pickSkin(cardId, userSkin)
-  onRemove: if (studio && userSkin) studio.requestDelete(cardId, title)
+  onRemove: {
+    if (studio && studio.artworkOnly) studio.pickSkin("none", false)
+    else if (studio && userSkin) studio.requestDelete(cardId, title)
+  }
   onTextKey: function(t) { if (studio && userSkin && (t === "r" || t === "R")) studio.startRename(cardId) }
 
   HoverHandler {
     id: cardHover
     cursorShape: Qt.PointingHandCursor
-    onHoveredChanged: if (card.studio) card.studio.hoverPreview(card.cardId, hovered)
+    onHoveredChanged: if (card.studio && (card.visible || !hovered)) card.studio.hoverPreview(card.cardId, hovered)
   }
 
   O.CursorSurface {
@@ -86,6 +89,8 @@ Item {
       height: Style.space(22)
       skin: card.skinData
       standard: card.standardTile
+      barTransparent: !!(card.studio && card.studio.engine && card.studio.engine.barTransparent)
+      barGlassy: !!(card.studio && card.studio.engine && card.studio.engine.barGlassy)
       paletteMap: card.studio ? card.studio.palette : ({})
     }
 

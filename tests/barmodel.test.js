@@ -273,4 +273,12 @@ test("parseCutouts: rejects null, non-object rows, and non-finite dimensions", (
   assert.deepStrictEqual(M.parseCutouts("null"), [])
 })
 
+test("compact bars fit asymmetric center widgets without exceeding the screen", () => {
+  assert.strictEqual(L.fittedLength(1536, 68, 244, 217, 75, 110, 8), 1044)
+  assert.strictEqual(L.fittedLength(872, 72, 214, 260, 82, 82, 8), 700)
+  assert.strictEqual(L.fittedLength(872, 68, 290, 210, 63.5, 95, 10), 727)
+  assert.strictEqual(L.fittedLength(800, 50, 180, 388, 0, 0, 14), 582)
+  assert.strictEqual(L.fittedLength(640, 68, 318, 296, 50, 119, 8), 640)
+})
+
 console.log("BarModel: " + passed + " tests passed")

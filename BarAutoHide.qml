@@ -25,6 +25,21 @@ Item {
 
   property bool revealed: false
 
+  onEnabledChanged: {
+    if (!enabled) {
+      hideDelay.stop()
+      peekTimer.stop()
+      revealed = false
+    }
+  }
+
+  onActivePopoutChanged: {
+    if (!activePopout && enabled && revealed && !stripHovered) {
+      peekTimer.stop()
+      hideDelay.restart()
+    }
+  }
+
   readonly property var hyprMonitor: screen ? Hyprland.monitorFor(screen) : null
   readonly property int activeWorkspaceId: hyprMonitor && hyprMonitor.activeWorkspace ? hyprMonitor.activeWorkspace.id : -1
   onActiveWorkspaceIdChanged: if (engine && engine.prefs.revealOnWorkspace) peek(1200)
@@ -102,8 +117,8 @@ Item {
     hoverEnabled: true
     acceptedButtons: Qt.NoButton
     onEntered: {
-      hideDelay.stop()
-      autoHide.revealed = true
+      var delay = autoHide.engine ? autoHide.engine.prefs.autohideDelay : 320
+      autoHide.peek(Math.max(900, delay + 600))
     }
   }
 }

@@ -114,6 +114,14 @@ Item {
       bezelOverlay.bezelStyle = "raised"
       compare(bezelOverlay.canvasLoaded, true)
 
+      bezelOverlay.vertical = true
+      bezelOverlay.width = 30
+      bezelOverlay.height = 240
+      compare(bezelOverlay.canvasLoaded, true)
+      bezelOverlay.vertical = false
+      bezelOverlay.width = 240
+      bezelOverlay.height = 30
+
       bezelOverlay.bezelStyle = "none"
       compare(bezelOverlay.visible, false)
       compare(bezelOverlay.canvasLoaded, false)

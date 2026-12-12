@@ -1,7 +1,7 @@
 import QtQuick
 import "kit/Theme"
 
-// SURFACE tab: opacity, border, widgets, shadow, blur, bezel, craft art.
+// EFFECTS tab: controls for the active background and widget treatment.
 Column {
   id: tab
 
@@ -32,6 +32,7 @@ Column {
   StudioChoiceRow {
     studio: tab.studio
     navKey: "border"
+    visible: !tab.look.hasArt
     label: tab.studio.tr("label.borderRole", "Border")
     value: tab.look.borderRole
     options: [
@@ -62,6 +63,7 @@ Column {
   StudioToggleRow {
     studio: tab.studio
     navKey: "shadow"
+    visible: !tab.look.hasArt
     label: tab.studio.tr("label.shadow", "Shadow")
     hint: tab.studio.tr("label.shadowHint", "")
     checked: tab.look.shadow
@@ -71,7 +73,7 @@ Column {
   StudioSliderRow {
     studio: tab.studio
     navKey: "shadowStrength"
-    visible: tab.look.shadow
+    visible: !tab.look.hasArt && tab.look.shadow
     label: tab.studio.tr("label.shadowStrength", "Shadow depth")
     valueText: tab.studio.percent(tab.look.shadowStrength)
     minimum: 0.1
@@ -94,6 +96,7 @@ Column {
   StudioChoiceRow {
     studio: tab.studio
     navKey: "bezel"
+    visible: !tab.look.hasArt
     label: tab.studio.tr("section.bezel", "Bezel")
     value: tab.look.bezel
     options: [
@@ -109,7 +112,7 @@ Column {
   StudioSliderRow {
     studio: tab.studio
     navKey: "bezelStrength"
-    visible: tab.look.bezel !== "none"
+    visible: !tab.look.hasArt && tab.look.bezel !== "none"
     label: tab.studio.tr("label.bezelStrength", "Bezel depth")
     valueText: tab.studio.percent(tab.look.bezelStrength)
     minimum: 0.15
@@ -120,27 +123,15 @@ Column {
     onChangedValue: function(v) { tab.studio.engine.updateField("bezelStrength", v, tab.studio.screenTarget) }
   }
 
-  StudioChoiceRow {
-    studio: tab.studio
-    navKey: "art"
-    label: tab.studio.tr("section.art", "Craft Art")
-    value: tab.look.art
-    options: [
-      { value: "none", label: tab.studio.tr("art.none", "Clean") },
-      { value: "matrix", label: tab.studio.tr("art.matrix", "Matrix") },
-      { value: "runeforge", label: tab.studio.tr("art.runeforge", "Runeforge") },
-      { value: "amiga", label: tab.studio.tr("art.amiga", "Amiga") }
-    ]
-    onPicked: function(v) { tab.studio.engine.updateField("art", v, tab.studio.screenTarget) }
-  }
-
-  StudioToggleRow {
-    studio: tab.studio
-    navKey: "themeTint"
+  Text {
     visible: tab.look.hasArt
-    label: tab.studio.tr("label.themeTint", "Tint art with theme")
-    hint: tab.studio.tr("label.themeTintHint", "")
-    checked: tab.look.themeTint
-    onToggled: tab.studio.engine.updateField("themeTint", !tab.look.themeTint, tab.studio.screenTarget)
+    x: Style.spacing.rowPaddingX
+    width: parent.width - Style.spacing.rowPaddingX * 2
+    textFormat: Text.PlainText
+    wrapMode: Text.WordWrap
+    text: tab.studio.tr("hint.artSurface", "For borders, shadows and bezels, choose Skins → Artwork only → Clean.")
+    color: tab.studio.dimFg
+    font.family: Style.font.family
+    font.pixelSize: Style.font.caption
   }
 }

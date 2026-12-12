@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import "SkinParser.js" as SkinParser
 import "kit/Theme"
 import "kit/Theme" as Kit
 import "kit/Ui" as O
@@ -10,7 +11,7 @@ import "kit/Ui" as O
 // and behaves like Omarchy Control and follows the theme the same way.
 //
 // Tabs: Skins (pick, preview on hover or under the cursor, give a screen its
-// own skin, manage saved skins), then Colors, Geometry, Surface and Behavior,
+// own skin, manage saved skins), then Colors, Layout, Effects and Behavior,
 // every skin field as a settings row, save and share below them.
 //
 // Keyboard: arrows or hjkl move the cursor, Left/Right adjust the row under
@@ -26,7 +27,7 @@ Column {
   // The card's room for this content, so the body scrolls rather than grows.
   property real maxHeight: Style.space(680)
   property bool panelOpen: true
-  // Set by the widget to open on a tab (`omarchy-shell barcraft studio geometry`).
+  // Set by the widget to open on a tab (`omarchy-shell barcraft studio layout`).
   property string requestedTab: ""
   property int tabRequest: 0
   onTabRequestChanged: if (requestedTab !== "") setTab(requestedTab)
@@ -38,6 +39,11 @@ Column {
   property Item keyTarget: null
 
   property string activeTab: "presets"
+  property bool artworkOnly: false
+  // Hover previews must never become the base for the next artwork choice.
+  readonly property var artworkBase: artworkOnly && engine && engine.revision >= 0
+    ? engine.committedSkinFor(screenTarget) : null
+
   property string colorTarget: "surface"
   property string screenTarget: ""
   property string statusMessage: ""
@@ -201,6 +207,7 @@ Column {
       syncInitialScreenTarget()
       return
     }
+    artworkOnly = false
     keyboardMode = false
     if (nameField.activeFocus) nameField.focus = false
     renamingId = ""
@@ -223,7 +230,8 @@ Column {
     repeat: false
     onTriggered: {
       if (!root.engine) return
-      if (root.pendingPreview !== "" && root.activeTab === "presets") root.engine.previewById(root.pendingPreview, root.screenTarget)
+      if (root.panelOpen && root.pendingPreview !== "" && root.activeTab === "presets")
+        root.engine.previewById(root.pendingPreview, root.screenTarget, root.artworkOnly)
       else root.engine.clearPreview()
     }
   }
@@ -260,6 +268,10 @@ Column {
   }
 
   function setTab(tab) {
+    // Keep the original IPC names and accept the visible English labels.
+    if (tab === "skins") tab = "presets"
+    if (tab === "layout") tab = "geometry"
+    if (tab === "effects") tab = "surface"
     if (activeTab === tab || tabs.indexOf(tab) < 0) return
     if (textEditing) {
       renamingId = ""
@@ -281,10 +293,27 @@ Column {
 
   // ---- Choosing and managing skins -------------------------------------------
 
+  function setArtworkOnly(enabled) {
+    if (artworkOnly === enabled) return
+    pendingPreview = ""
+    previewTimer.stop()
+    if (engine) engine.clearPreview()
+    confirmDeleteId = ""
+    confirmDeleteSnapshot = null
+    artworkOnly = enabled
+    moveCursorTo("applyMode")
+    body.flickable.contentY = 0
+  }
+
   function pickSkin(id, isUser) {
     if (!engine) return
     pendingPreview = ""
     previewTimer.stop()
+    if (artworkOnly) {
+      if (artworkBase && artworkBase.art === id && !engine.standard) engine.clearPreview()
+      else engine.updateField("art", id, screenTarget)
+      return
+    }
     if (!isUser && id === "standard") {
       engine.setStandard(!engine.standard)
       return
@@ -295,6 +324,7 @@ Column {
 
   function chosenId() {
     if (!engine || engine.revision < 0) return ""
+    if (artworkBase) return engine.standard ? "" : artworkBase.art
     return engine.chosenIdFor(screenTarget)
   }
 
@@ -515,9 +545,10 @@ Column {
     meta: {
       if (!root.engine || root.engine.revision < 0) return ""
       if (root.engine.previewing) {
-        if (root.screenTarget === "" && root.allScreensOverridden)
-          return root.tr("meta.previewHidden", "Previewing %1 · all displays overridden").arg(root.engine.previewSkin.name)
-        return root.tr("meta.preview").arg(root.engine.previewSkin.name)
+        var previewName = root.artworkOnly ? root.tr("art." + root.engine.previewSkin.art, root.engine.previewSkin.art) : root.engine.previewSkin.name
+        if (root.screenTarget === "" && root.allScreensOverridden && root.engine.previewSkin.id !== "standard")
+          return root.tr("meta.previewHidden", "Previewing %1 · all displays overridden").arg(previewName)
+        return root.tr("meta.preview").arg(previewName)
       }
       if (root.engine.standard) return root.tr("meta.standard", "Omarchy standard")
       var target = root.screenTarget
@@ -589,8 +620,8 @@ Column {
       model: [
         root.tr("tab.presets", "Skins"),
         root.tr("tab.colors", "Colors"),
-        root.tr("tab.geometry", "Geometry"),
-        root.tr("tab.surface", "Surface"),
+        root.tr("tab.geometry", "Layout"),
+        root.tr("tab.surface", "Effects"),
         root.tr("tab.behavior", "Behavior")
       ]
       // Tabs assigns currentIndex on pointer selection. A separate Binding
@@ -640,7 +671,7 @@ Column {
         studio: root
         navKey: "useMain"
         inHeader: true
-        visible: !!root.engine && root.engine.revision >= 0 && root.engine.hasMonitorSkin(root.screenTarget)
+        visible: !!root.engine && root.engine.revision >= 0 && root.engine.hasMonitorAssignment(root.screenTarget)
         text: root.tr("action.useMain", "Use main skin")
         onTriggered: if (root.engine) root.engine.selectForScreen(root.screenTarget, "")
       }
@@ -692,18 +723,52 @@ Column {
       spacing: Style.spacing.md
       visible: root.activeTab === "presets" && !!root.engine
 
-      // Every skin in one grid: Omarchy's own bar first (the way back, a
-      // click again leaves it), the theme's skin, the presets.
-      Grid {
+      StudioChoiceRow {
+        studio: root
+        navKey: "applyMode"
+        label: root.tr("label.apply", "Apply")
+        value: root.artworkOnly ? "art" : "full"
+        options: [
+          { value: "full", label: root.tr("apply.full", "Full skin") },
+          { value: "art", label: root.tr("apply.art", "Artwork only") }
+        ]
+        onPicked: function(v) { root.setArtworkOnly(v === "art") }
+      }
+
+      Column {
+        visible: root.artworkOnly
         width: parent.width
-        columns: 4
-        columnSpacing: Style.spacing.sm
-        rowSpacing: Style.spacing.sm
+        spacing: Style.spacing.sm
+        StudioStandardHint { studio: root }
+        HintText {
+          width: parent.width
+          text: root.tr("hint.artOnly", "Keep your size and spacing. Choose Clean to remove the artwork.")
+        }
+        StudioSkinCard {
+          studio: root
+          width: parent.width
+          navKey: "art:clean"
+          cardId: "none"
+          skinData: root.artworkBase ? SkinParser.withArtwork(root.artworkBase, "none") : null
+          title: root.tr("art.none", "Clean")
+          subtitle: root.tr("hint.clean", "Remove the artwork and restore the background, borders and shadows.")
+        }
+      }
+
+      // Stock and theme are actions with special selection semantics.
+      Row {
+        width: parent.width
+        spacing: Style.spacing.sm
+        readonly property bool showStandard: root.screenTarget === ""
+        readonly property bool showTheme: !!root.engine && root.engine.themeSkin !== null
+        visible: !root.artworkOnly && (showStandard || showTheme)
+        readonly property real tileWidth: showStandard && showTheme
+          ? Math.floor((width - spacing) / 2) : width
 
         StudioSkinCard {
           studio: root
-          visible: root.screenTarget === ""
-          width: root.cardWidth
+          visible: parent.showStandard
+          width: parent.tileWidth
           cardId: "standard"
           standardTile: true
           title: root.tr("tile.standard", "Omarchy")
@@ -712,26 +777,12 @@ Column {
 
         StudioSkinCard {
           studio: root
-          visible: !!root.engine && root.engine.themeSkin !== null
-          width: root.cardWidth
+          visible: parent.showTheme
+          width: parent.tileWidth
           cardId: "theme"
           skinData: root.engine ? root.engine.themeSkin : null
           title: root.tr("card.theme", "Theme skin")
           subtitle: root.engine && root.engine.themeSkin ? root.engine.themeSkin.name : ""
-        }
-
-        Repeater {
-          model: root.engine ? root.engine.builtinSkins : []
-
-          StudioSkinCard {
-            required property var modelData
-            studio: root
-            width: root.cardWidth
-            cardId: modelData.id
-            skinData: modelData
-            title: modelData.name
-            subtitle: root.skinDescription(modelData)
-          }
         }
       }
 
@@ -739,7 +790,7 @@ Column {
       // errors — visible even if the error prevented the theme skin from loading.
       Item {
         id: themeErrorHint
-        visible: root.screenTarget === "" && root.themeSkinErrors.length > 0
+        visible: !root.artworkOnly && root.screenTarget === "" && root.themeSkinErrors.length > 0
         width: parent.width
         implicitHeight: themeErrorText.implicitHeight
         height: implicitHeight
@@ -774,46 +825,38 @@ Column {
         }
       }
 
-      // Saved skins (~/.config/omarchy/bar/skins/*.toml)
-      O.PanelSectionHeader {
-        visible: !!root.engine && root.engine.userSkins.length > 0
-        width: parent.width
-        foreground: root.fg
-        text: root.tr("section.user", "Your skins")
-      }
-
-      Grid {
-        width: parent.width
-        columns: 4
-        columnSpacing: Style.spacing.sm
-        rowSpacing: Style.spacing.sm
-        visible: !!root.engine && root.engine.userSkins.length > 0
-
-        Repeater {
-          model: root.engine ? root.engine.userSkins : []
-
-          StudioSkinCard {
-            required property var modelData
-            studio: root
-            width: root.cardWidth
-            cardId: modelData.id
-            skinData: modelData
-            title: modelData.name
-            subtitle: root.skinDescription(modelData)
-            userSkin: true
-          }
-        }
-      }
-
       // Only when the theme ships a [bar-skin] to follow.
       StudioToggleRow {
         studio: root
         navKey: "followTheme"
-        visible: root.screenTarget === "" && !!root.engine && root.engine.themeSkin !== null
+        visible: !root.artworkOnly && root.screenTarget === "" && !!root.engine && root.engine.themeSkin !== null
         label: root.tr("label.followTheme", "Follow theme skin")
         hint: root.tr("label.followThemeHint", "")
         checked: root.engine ? root.engine.followTheme : true
         onToggled: if (root.engine) root.engine.setFollowTheme(!root.engine.followTheme)
+      }
+
+      // Keep personal skins within reach as the bundled gallery grows.
+      SkinGroup {
+        studio: root
+        title: root.tr("section.user", "Your skins")
+        skins: !root.artworkOnly && root.engine ? root.engine.userSkins : []
+        saved: true
+      }
+      SkinGroup {
+        studio: root
+        title: root.tr("section.essentials", "Essentials")
+        skins: !root.artworkOnly && root.engine ? root.engine.essentialsSkins : []
+      }
+      SkinGroup {
+        studio: root
+        title: root.tr("section.omarchyThemes", "Omarchy signatures")
+        skins: root.engine ? root.engine.omarchySkins : []
+      }
+      SkinGroup {
+        studio: root
+        title: root.tr("section.wild", "Wild Craft")
+        skins: root.engine ? root.engine.wildSkins : []
       }
     }
 
@@ -1070,10 +1113,13 @@ Column {
         { keys: "Up+Down", label: root.tr("keys.move", "move") },
         { keys: "Left+Right", label: root.tr("keys.adjust", "adjust") },
         { keys: "Enter", label: root.tr("keys.pick", "pick") },
-        { keys: "1-5", label: root.tr("keys.tabs", "tabs") },
+        { keys: "1-5", label: root.tr("keys.tabs", "tabs") }
+      ].concat(root.activeTab !== "presets" ? [] : root.artworkOnly ? [
+        { keys: "Delete", label: root.tr("keys.clearArt", "clear art") }
+      ] : [
         { keys: "R", label: root.tr("keys.rename", "rename") },
         { keys: "Delete", label: root.tr("keys.delete", "delete") }
-      ]
+      ])
 
       Row {
         required property var modelData
@@ -1091,6 +1137,44 @@ Column {
           color: root.dimFg
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
+        }
+      }
+    }
+  }
+
+  component SkinGroup: Column {
+    id: group
+    required property var studio
+    required property string title
+    required property var skins
+    property bool saved: false
+
+    width: parent.width
+    spacing: Style.spacing.sm
+    visible: skins.length > 0
+
+    O.PanelSectionHeader {
+      width: parent.width
+      foreground: group.studio.fg
+      text: group.title
+    }
+    Grid {
+      width: parent.width
+      columns: 4
+      columnSpacing: Style.spacing.sm
+      rowSpacing: Style.spacing.sm
+
+      Repeater {
+        model: group.skins
+        StudioSkinCard {
+          required property var modelData
+          studio: group.studio
+          width: group.studio.cardWidth
+          cardId: modelData.id
+          skinData: group.studio.artworkBase ? SkinParser.withArtwork(group.studio.artworkBase, modelData.art) : modelData
+          title: modelData.name
+          subtitle: group.studio.skinDescription(modelData)
+          userSkin: group.saved
         }
       }
     }

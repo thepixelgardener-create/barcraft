@@ -1,7 +1,7 @@
 import QtQuick
 import "kit/Theme"
 
-// GEOMETRY tab: architecture, size, gaps, width, corners, icon size.
+// LAYOUT tab: mode, size, gaps, width, corners, icon size.
 Column {
   id: tab
 
@@ -16,20 +16,21 @@ Column {
   StudioChoiceRow {
     studio: tab.studio
     navKey: "mode"
-    label: tab.studio.tr("section.mode", "Architecture")
-    value: tab.look.mode
+    label: tab.studio.tr("section.mode", "Bar style")
+    value: tab.look.hasArt && tab.look.mode === "islands" ? "floating" : tab.look.mode
+    // Artwork spans a continuous strip. Keep the saved islands mode for Clean.
     options: [
       { value: "edge", label: tab.studio.tr("mode.edge", "Edge") },
       { value: "floating", label: tab.studio.tr("mode.floating", "Floating") },
       { value: "islands", label: tab.studio.tr("mode.islands", "Islands") }
-    ]
+    ].slice(0, tab.look.hasArt ? 2 : 3)
     onPicked: function(v) { tab.studio.engine.updateField("mode", v, tab.studio.screenTarget) }
   }
 
   StudioSliderRow {
     studio: tab.studio
     navKey: "height"
-    label: tab.studio.tr("label.height", "Height")
+    label: tab.look.vertical ? tab.studio.tr("label.width", "Width") : tab.studio.tr("label.height", "Height")
     autoAvailable: true
     isAuto: tab.look.heightAuto
     valueText: isAuto ? tab.studio.num(tab.look.barSizePx) + " px"
@@ -80,7 +81,7 @@ Column {
     studio: tab.studio
     navKey: "width"
     visible: tab.look.mode !== "edge"
-    label: tab.studio.tr("label.width", "Width")
+    label: tab.look.vertical ? tab.studio.tr("label.height", "Height") : tab.studio.tr("label.width", "Width")
     valueText: tab.studio.num(tab.look.widthPercent) + "%"
     minimum: 30
     maximum: 100
@@ -92,16 +93,15 @@ Column {
   StudioSliderRow {
     studio: tab.studio
     navKey: "radius"
-    visible: tab.look.mode !== "edge"
+    visible: tab.look.mode !== "edge" && (!tab.look.hasArt || tab.look.art === "matrix")
     label: tab.studio.tr("label.radius", "Corners")
     autoAvailable: true
     isAuto: tab.look.radiusAuto
-    valueText: isAuto ? tab.studio.num(tab.look.radiusPx) + " px"
-      : tab.studio.num(tab.look.radius) + " px"
+    valueText: tab.studio.num(Math.min(maximum, isAuto ? tab.look.radiusPx : tab.look.radius)) + " px"
     minimum: 0
-    maximum: 28
+    maximum: tab.look.art === "matrix" ? 2 : 28
     step: 1
-    value: tab.look.radius
+    value: Math.min(maximum, tab.look.radius)
     onChangedValue: function(v) { tab.studio.engine.updateField("radius", Math.round(v), tab.studio.screenTarget) }
     onAutoToggled: tab.studio.engine.updateField("radius", isAuto ? tab.look.radius : "auto", tab.studio.screenTarget)
   }

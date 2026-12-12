@@ -10,6 +10,7 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "BarModel.js" as BarModel
+import "BarcraftLayout.js" as BarcraftLayout
 
 Item {
   id: root
@@ -362,6 +363,8 @@ Item {
   }
 
   function syncAllPluginBarApiObjects() {
+    // A queued sync may outlive the bar during a shell plugin reload.
+    if (!root || typeof root.syncPluginBarApiObjects !== "function") return
     pluginBarApiSyncQueued = false
     var layoutSnapshot = JSON.stringify(root.layoutConfig || {})
     for (var id in pluginBarApis) {
@@ -478,6 +481,7 @@ Item {
   }
 
   function prunePluginBarApis() {
+    if (!root || typeof root.pluginBarApiUsed !== "function") return
     var next = ({})
     var keptPluginIds = ({})
     var dropped = []
@@ -2039,6 +2043,7 @@ Item {
       barGlassy: root.glassy
       standard: root.barcraft.standardFor(barWindow.screen ? barWindow.screen.name : "")
       vertical: root.vertical
+      position: root.position
     }
     readonly property var barLook: pskin
     // Omarchy's clear bar (bar.background = "none") applies only to Omarchy
@@ -2336,6 +2341,8 @@ Item {
         barHidden: root.barHidden
         dragActive: barWindow.dragActive
         activePopout: root.activePopout !== null
+          && (!root.popoutCard || !root.popoutCard.screen || !barWindow.screen
+              || root.popoutCard.screen === barWindow.screen.name)
         stripHovered: stripHover.hovered
         z: 20
       }
@@ -2362,7 +2369,14 @@ Item {
         // Along the bar: the room between the side margins, narrowed to the
         // skin's width and centered.
         readonly property real alongRoom: Math.max(0, (root.vertical ? parent.height : parent.width) - barWindow.sideGap * 2)
-        readonly property real alongLength: Math.round(alongRoom * pskin.widthPercent / 100)
+        readonly property real alongLength: {
+          if (pskin.widthPercent >= 100 || !barModules.item) return alongRoom
+          var modules = barModules.item
+          var gap = Style.space(pskin.sectionGap) + (modules.pills ? 2 * Style.space(pskin.innerPadding) : 0)
+          return BarcraftLayout.fittedLength(alongRoom, pskin.widthPercent,
+            modules.startSpan + artLayer.naturalStart, modules.endSpan + artLayer.naturalEnd,
+            modules.center.before, modules.center.after, gap)
+        }
         readonly property real alongStart: barWindow.sideGap + Math.round((alongRoom - alongLength) / 2)
         x: root.vertical
           ? (root.position === "right" ? parent.width - barWindow.thickness - animatedEdgeOffset : animatedEdgeOffset)
@@ -2408,7 +2422,7 @@ Item {
           transparent: barWindow.screenTransparent
         }
 
-        // Wild Craft art layer (Matrix, Runeforge, Amiga)
+        // Crafted art & sculpted frame layer
         BarArtLayer {
           id: artLayer
           anchors.fill: parent
@@ -2417,11 +2431,14 @@ Item {
           customBackground: pskin.customBackgroundHex
           customAccent: pskin.customAccentHex
           contrast: pskin.contrast
+          backgroundAlpha: pskin.effectiveAlpha
+          position: root.position
           vertical: root.vertical
           cornerRadius: pskin.radiusPx
         }
 
         Loader {
+          id: barModules
           anchors.fill: parent
           sourceComponent: root.vertical ? verticalBar : horizontalBar
         }
@@ -2515,6 +2532,11 @@ Item {
         readonly property int padX: Style.space(pskin.innerPadding)
         readonly property bool pills: barWindow.isIslandMode && !pskin.hasArt
 
+        readonly property alias center: centerModules
+        readonly property real startSpan: padX + leftModules.implicitWidth
+        readonly property real endSpan: padX + rightModules.implicitWidth
+          + (barWindow.centerBesideRight ? centerBesideRightSections.implicitWidth + centerBesideRightSections.anchors.rightMargin : 0)
+
         WidgetPool { id: horizontalPool; window: barWindow }
 
         // Island pill for the left section
@@ -2545,6 +2567,20 @@ Item {
           height: parent.height
         }
 
+        // Island pill for center sections relocated beside right on notched displays.
+        SkinSurface {
+          readonly property real innerW: Math.max(centerBesideRightSections.width, centerBesideRightSections.implicitWidth)
+          visible: hBarRoot.pills && barWindow.centerBesideRight && innerW > 0
+          look: pskin
+          position: root.position
+          vertical: root.vertical
+          transparent: barWindow.screenTransparent
+          x: Math.round(centerBesideRightSections.x - hBarRoot.padX)
+          y: 0
+          width: Math.round(innerW + hBarRoot.padX * 2)
+          height: parent.height
+        }
+
         // Island pill for the right section
         SkinSurface {
           readonly property real innerW: Math.max(rightModules.width, rightModules.implicitWidth)
@@ -2572,7 +2608,7 @@ Item {
           window: barWindow
           pool: horizontalPool
           anchors.left: parent.left
-          anchors.leftMargin: hBarRoot.padX + artLayer.leftContentInset
+          anchors.leftMargin: hBarRoot.padX + artLayer.startInset
           anchors.verticalCenter: parent.verticalCenter
         }
 
@@ -2581,7 +2617,7 @@ Item {
           window: barWindow
           pool: horizontalPool
           anchors.right: parent.right
-          anchors.rightMargin: hBarRoot.padX + artLayer.rightContentInset
+          anchors.rightMargin: hBarRoot.padX + artLayer.endInset
           anchors.verticalCenter: parent.verticalCenter
         }
 
@@ -2591,12 +2627,13 @@ Item {
         // them. The gap lets a drop at the seam land in the section the pointer
         // is nearer to.
         CenterSections {
+          id: centerBesideRightSections
           window: barWindow
           pool: horizontalPool
           active: barWindow.centerBesideRight
           besideRight: true
           anchors.right: rightModules.left
-          anchors.rightMargin: Style.space(pskin.sectionGap)
+          anchors.rightMargin: hBarRoot.pills ? Math.max(Style.space(pskin.sectionGap), hBarRoot.padX * 2 + Style.space(pskin.sectionGap)) : Style.space(pskin.sectionGap)
           anchors.top: parent.top
           anchors.bottom: parent.bottom
         }
@@ -2612,6 +2649,10 @@ Item {
 
         readonly property int padY: Style.space(pskin.innerPadding)
         readonly property bool pills: barWindow.isIslandMode && !pskin.hasArt
+
+        readonly property alias center: vCenterModules
+        readonly property real startSpan: (pills ? padY : Style.space(8)) + vLeftModules.implicitHeight
+        readonly property real endSpan: (pills ? padY : Style.space(8)) + vRightModules.implicitHeight
 
         WidgetPool { id: verticalPool; window: barWindow }
 
@@ -2668,7 +2709,7 @@ Item {
           window: barWindow
           pool: verticalPool
           anchors.top: parent.top
-          anchors.topMargin: vBarRoot.pills ? vBarRoot.padY : Style.space(8)
+          anchors.topMargin: vBarRoot.pills ? vBarRoot.padY : Style.space(8) + artLayer.startInset
           anchors.horizontalCenter: parent.horizontalCenter
         }
 
@@ -2677,7 +2718,7 @@ Item {
           window: barWindow
           pool: verticalPool
           anchors.bottom: parent.bottom
-          anchors.bottomMargin: vBarRoot.pills ? vBarRoot.padY : Style.space(8)
+          anchors.bottomMargin: vBarRoot.pills ? vBarRoot.padY : Style.space(8) + artLayer.endInset
           anchors.horizontalCenter: parent.horizontalCenter
         }
       }
@@ -2957,6 +2998,11 @@ Item {
     // False where a display notch has moved the center sections beside the
     // right one.
     property bool drawn: true
+    // Independent of the final strip length, unlike contentX/contentY.
+    readonly property real before: root.vertical ? centerSectionsItem.beginH + centerSectionsItem.centerH / 2
+      : centerSectionsItem.beginW + centerSectionsItem.centerW / 2
+    readonly property real after: root.vertical ? centerSectionsItem.endH + centerSectionsItem.centerH / 2
+      : centerSectionsItem.endW + centerSectionsItem.centerW / 2
     readonly property real contentX: centerSectionsItem.contentX
     readonly property real contentWidth: centerSectionsItem.contentSpan
     readonly property real contentY: centerSectionsItem.contentY

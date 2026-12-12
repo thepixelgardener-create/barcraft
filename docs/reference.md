@@ -7,8 +7,9 @@ Barcraft Studio is an Omarchy keyboard panel:
 - **Arrows** or `hjkl` — move cursor
 - `←` / `→` — adjust slider or option
 - `Return` / `Space` — pick skin, activate control, or toggle a slider's **Auto**
-- `1`–`5` — jump to **Skins · Colors · Geometry · Surface · Behavior**
+- `1`–`5` — jump to **Skins · Colors · Layout · Effects · Behavior**
 - `R` / `Del` — rename or delete a saved skin
+- `Del` on a tile in **Skins → Artwork only** — clear the artwork
 - `Esc` — close panel
 - `Tab` — move to the next bar panel
 
@@ -28,10 +29,11 @@ CLI / IPC commands:
 
 ```bash
 omarchy-shell shell toggle thepixelgardener.barcraft   # open/close the Studio
-omarchy-shell barcraft studio geometry                 # open on a tab: presets, colors, geometry, surface, behavior
+omarchy-shell barcraft studio layout                   # skins, colors, layout, effects, behavior
+# The original names presets, geometry and surface also work.
 omarchy-shell barcraft restoreButton                   # put the Studio button back on the bar if removed
 omarchy-shell barcraft reveal                          # peek an auto-hidden bar out
-omarchy-shell barcraft next                            # next skin (OSD), prints its name
+omarchy-shell barcraft next                            # cycle Standard, theme, Essentials and saved skins
 omarchy-shell barcraft setSkin statusline              # any skin id, "standard" or "theme"
 omarchy-shell barcraft toggleStandard                  # Omarchy's own bar look on/off
 omarchy-shell barcraft toggleAutoHide
@@ -51,7 +53,7 @@ omarchy-shell barcraft doctor                          # health report
 | Theme tokens in `shell.toml` / `shell.<section>.toml` | A theme ships its skin as `[bar-skin]` in `shell.toml` or `shell.bar-skin.toml` |
 | `[bar]` icon tokens in `~/.config/omarchy/shell.toml` | Icon scale writes `[bar]` tokens marked `# barcraft`, never overwriting user lines |
 | `omarchy-bar background` (Glassy, Hyprland blur) | Glass blur toggle drives the same switch |
-| Omarchy menu extensions | Opt-in **Appearance → Menu Bar → Barcraft**, with a ✓ on the active skin |
+| Omarchy menu extensions | Opt-in **Appearance → Menu Bar → Barcraft**, with shortcuts for Studio, Standard, the theme skin when available and Essentials |
 | OSD (`omarchy osd`) | Skin switches via keybinding, right-click, or IPC show the skin name |
 | `~/.config/omarchy/hooks/post-update.d/` | Opt-in check after Omarchy updates for upstream bar changes |
 | [omacom/omarchy-ui](https://github.com/omacom/omarchy-ui) | Studio uses the vendored UI kit (`kit/`), matching Omarchy Control |
@@ -64,19 +66,20 @@ omarchy-shell barcraft doctor                          # health report
 - `~/.config/omarchy/shell.json` → `bar.barcraft`: active skin, standard switch, per-monitor skins, preferences, and unsaved draft. (Barcraft 0.2's `~/.config/omarchy/barcraft.toml` migrates once to `barcraft.toml.migrated`. If that state never reached `shell.json`, Barcraft recovers it from `.migrated` once, then renames the file `barcraft.toml.migrated.restored`.)
 - `~/.config/omarchy/bar/skins/*.toml`: skins you save in the Studio.
 - `~/.config/omarchy/shell.toml`: only when a skin sets `icon-scale` != `1.00`; writes `[bar]` icon tokens marked `# barcraft` and removes them again at `1.00`.
-- **Opt-in only** (toggled off by default in Studio → Behavior → Omarchy): a fenced `// barcraft:begin` … `// barcraft:end` block in `~/.config/omarchy/extensions/omarchy-menu.jsonc`, and `~/.config/omarchy/hooks/post-update.d/barcraft-sync`. Turning the toggles off removes them.
-- Glass blur invokes `omarchy-bar background glassy|opaque`, the same switch as Omarchy's menu.
+- **Opt-in only** (toggled off by default in Studio → Behavior → Omarchy): a fenced `// barcraft:begin` … `// barcraft:end` block in `~/.config/omarchy/extensions/omarchy-menu.jsonc`, and `~/.config/omarchy/hooks/post-update.d/barcraft-sync`. Turning a toggle off removes its managed entries. Barcraft leaves conflicting sections and modified hooks in place.
+- Glass blur invokes `omarchy-bar background glassy|opaque|none`, the same switch as Omarchy's menu.
 
 ---
 
 ## Development
 
 ```bash
+node tests/security.test.js                            # plain text, shared tooltip and OSD, menu actions, update limits
 node tests/barmodel.test.js                            # fullscreen input model and first-run Studio button placement
 node tests/skinparser.test.js                          # parser, diagnostics, TOML, shell.json state, menu block, icon tokens, blur sync
 node tests/skinstore.test.js                           # atomic file I/O, race-safe writes and removals, guarded deletes, rename rollback, slow-save guards
 ./scripts/qmllint.sh                                   # Qt 6 qmllint gate matching Omarchy's shell/.qmllint.ini
-QT_QPA_PLATFORM=offscreen /usr/lib/qt6/bin/qmltestrunner -input tests
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input tests
 omarchy plugin validate .
 omarchy agent look plugin .
 scripts/sync-upstream.sh --check                       # check if Omarchy's bar changed since last sync
@@ -100,5 +103,5 @@ scripts/sync-upstream.sh                               # 3-way merge Omarchy's b
 | [`SkinLook.qml`](../SkinLook.qml) | Resolved colors & geometry (`"auto"` included) per bar surface and thumbnail |
 | [`Bar.qml`](../Bar.qml), [`BarcraftHost.qml`](../BarcraftHost.qml), [`BarAutoHide.qml`](../BarAutoHide.qml), [`SkinSurface.qml`](../SkinSurface.qml) | Omarchy 4.6 bar (`drawn()`, `BarMistPanel`, Quake console, `underFullscreen`, `sessionLocked`), engine/IPC host, auto-hide sensor, and skinned surfaces |
 | [`BarWidget.qml`](../BarWidget.qml), [`StudioContent.qml`](../StudioContent.qml), [`Studio*Tab.qml`](../StudioColorsTab.qml), [`StudioSkinCard.qml`](../StudioSkinCard.qml) | Bar pill widget, keyboard-driven Studio shell, lazy-loaded secondary tabs, shared Studio rows, and skin card tile |
-| [`BarArtLayer.qml`](../BarArtLayer.qml), [`BarBezelOverlay.qml`](../BarBezelOverlay.qml), [`SkinThumbnail.qml`](../SkinThumbnail.qml) | Still art renderer, 3D bezels, and live Studio card previews |
+| [`BarArtLayer.qml`](../BarArtLayer.qml), [`SignatureSurface.qml`](../SignatureSurface.qml), [`BarBezelOverlay.qml`](../BarBezelOverlay.qml), [`SkinThumbnail.qml`](../SkinThumbnail.qml) | Still art renderer, 3D bezels, and live Studio card previews |
 | [`kit/`](../kit/), [`KitTheme.qml`](../KitTheme.qml), [`LineField.qml`](../LineField.qml) | Vendored Omarchy UI kit, lazy theme bridge, and clipboard-safe line input |

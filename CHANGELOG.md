@@ -5,6 +5,36 @@ All notable changes to Barcraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.99.0] - 2026-12-12
+
+### Added
+
+- Compact bars can expand to fit the widget groups. Glass presets have stronger contrast, and signature details stay inside the space reserved at the ends. Wild Craft artwork now rotates with side bars.
+- Liquid, Crystal and 16 Omarchy signatures bring the gallery to 27 presets. Each signature uses a bundled PNG. The center stretches while the ends scale with bar thickness, including on vertical bars.
+- Studio previews now show bezels, Hyprland border colors, auto-hide markers and the stock Clear Bar. In Skins, choose Artwork only to preview a design on the current layout. Delete on an artwork tile clears the art.
+- English and German descriptions cover the entire gallery. The doctor report identifies unavailable monitor assignments that fall back to the main skin.
+
+### Changed
+
+- Studio puts saved skins first, followed by Essentials, Omarchy signatures and Wild Craft. Layout and Effects replace the Geometry and Surface labels. Theme tint moves to Colors. The original IPC tab names still work.
+- Right-click cycles through Standard, the theme skin when available, Essentials and saved skins. The optional Omarchy menu offers Studio, Standard, the theme skin and Essentials.
+- Barcraft uses Omarchy’s `Util.execArgv` when available for external links and the update terminal. The widget waits for the host engine before creating a fallback.
+
+### Security
+
+- A failed rename checks the destination’s file identity, permissions and contents before rolling back. A concurrent replacement survives even when it contains identical bytes.
+- Failed or incomplete scans preserve the previous library and file hashes. The scanner validates pinned filenames, limits work on rejected entries and checks the current directory before legacy files.
+- Menu edits stop on ambiguous markers, malformed JSONC and conflicting user entries. Icon scaling leaves unfinished multiline TOML values and conflicting bar definitions alone.
+- Timed-out file jobs wait for the swap to finish before reporting the result, with a 30-second cleanup limit. CI checks plain-text rendering, tooltip and OSD handling, menu commands and update request limits.
+
+### Fixed
+
+- A saved file that shares a built-in ID gets a distinct ID. Existing selections migrate once. Real filenames take precedence over generated IDs regardless of scan order. A broken primary file no longer hides a valid legacy copy.
+- Runeforge uses light icons on dark stone even with a light desktop theme. Switching artwork clears the previous preset’s default icon color. Studio loads with the bundled button controls. The color picker edits the selected visible field after a skin or monitor switch. A missing monitor assignment can be cleared individually.
+- Auto-hide recovers after a brief edge hover and tracks popouts on the correct display. Borders follow the inward edge, bezels rotate on side bars, and relocated center widgets on notched displays get matching island backgrounds.
+- Translucent gradients no longer double their opacity. Main previews respect monitor overrides, explicit opacity survives Glassy on another monitor, and blur restoration survives notification bursts and retries after a failed command.
+- Per-monitor paste undo respects subsequent changes to Standard. Failed theme loads clear stale colors, and changes in theme-skin availability refresh the Omarchy menu.
+
 ## [0.9.5] - 2026-12-05
 
 ### Fixed

@@ -68,7 +68,13 @@ Item {
   // Omarchy standard restores Omarchy 4.6's default Clear Bar instead of
   // clobbering it to opaque.
   property string preBlurBackground: ""
-  onStandardChanged: if (isPrimary && settled) Qt.callLater(engine.syncBlur)
+  property bool _blurRestorePending: false
+  property int presetsVersion: SkinParser.PRESETS_VERSION
+  property int _standardRev: 0
+  onStandardChanged: {
+    _standardRev++
+    if (isPrimary && settled) Qt.callLater(engine.syncBlur)
+  }
   // Open Studio panels editing this engine. While any is open the bar holds
   // its surface still, so live resizes don't blank the strip (Bar.qml).
   property int studioHolds: 0
@@ -76,8 +82,9 @@ Item {
   function holdStudio() { studioHolds++ }
   function releaseStudio() { studioHolds = Math.max(0, studioHolds - 1) }
   readonly property var builtinSkins: SkinParser.builtinSkins()
-  readonly property var classicSkins: builtinSkins.filter(function(s) { return s.category !== "wild" })
-  readonly property var wildSkins: builtinSkins.filter(function(s) { return s.category === "wild" })
+  readonly property var essentialsSkins: builtinSkins.filter(function(s) { return s.group === "essentials" })
+  readonly property var omarchySkins: builtinSkins.filter(function(s) { return s.group === "omarchy" })
+  readonly property var wildSkins: builtinSkins.filter(function(s) { return s.group === "wild" })
   property var userSkins: []
   property var skinDiagnostics: []
   property int truncatedSkinCount: 0
@@ -188,6 +195,7 @@ Item {
     builtinSkins: engine.builtinSkins
     pinnedSlugs: engine.pinnedSkinSlugs
     onSkinsScanned: function(skins, diagnostics, renamedIds, truncatedCount) {
+      engine._initialScanDone = true
       engine.skinDiagnostics = diagnostics || []
       engine._renamedSkinIds = renamedIds || ({})
       engine.truncatedSkinCount = Number(truncatedCount) > 0 ? Math.floor(Number(truncatedCount)) : 0
@@ -205,6 +213,13 @@ Item {
     return SkinParser.inspectShellValues(Commons.Color.shellValues, function(id) { return engine.findSkinById(id) })
   }
   readonly property var themeSkin: themeSkinInspection ? themeSkinInspection.skin : null
+  property bool _hadThemeSkin: false
+  onThemeSkinChanged: {
+    var has = themeSkin !== null
+    if (has === _hadThemeSkin) return
+    _hadThemeSkin = has
+    if (isPrimary && settled && prefs && prefs.omarchyMenu) Qt.callLater(engine.syncMenu)
+  }
   readonly property bool usingThemeSkin: followTheme && themeSkin !== null && !hasCustomDraft
 
   readonly property var committedSkin: {
@@ -216,11 +231,21 @@ Item {
   readonly property var activeSkin: (previewSkin && previewScreen === "") ? previewSkin : committedSkin
 
   // Standard holds unless a preview runs for that screen, so hovering a card
-  // still shows the skin it would bring back.
-  readonly property bool standardActive: standard && !(previewSkin && previewScreen === "")
+  // still shows the skin it would bring back. Hovering the Omarchy standard
+  // tile activates standard preview (including stock Clear Bar / mist), and a
+  // Main preview leaves overridden monitors in their committed mode.
+  readonly property bool standardActive: standardFor("")
   function standardFor(screenName) {
-    if (!standard) return false
-    return !(previewSkin && (previewScreen === "" || previewScreen === String(screenName || "")))
+    var name = normalizeTarget(screenName)
+    if (previewSkin) {
+      var targetMatch = previewScreen === name || (previewScreen === "" && (!name || !hasMonitorSkin(name)))
+      if (previewSkin.id === "standard") {
+        if (previewScreen === "" || targetMatch) return true
+      } else if (targetMatch) {
+        return false
+      }
+    }
+    return standard
   }
 
   SkinLook {
@@ -355,6 +380,13 @@ Item {
     return monitorDrafts[name] || null
   }
 
+  // An unavailable file/theme falls back to Main, but the stored assignment
+  // must still be removable without clearing the other displays.
+  function hasMonitorAssignment(screenName) {
+    var name = normalizeTarget(screenName)
+    return !!name && (monitorDraftFor(name) !== null || !!(monitorSkins && monitorSkins[name]))
+  }
+
   function hasMonitorSkin(screenName) {
     return monitorDraftFor(screenName) !== null || monitorSkinFor(screenName) !== null
   }
@@ -438,16 +470,17 @@ Item {
     if (name) {
       if (monitorDraftFor(name)) return ""
       var id = monitorSkins ? monitorSkins[name] : undefined
-      return id ? String(id) : ""
+      return id && monitorSkinFor(name) ? String(id) : ""
     }
     if (usingThemeSkin) return "theme"
-    return hasCustomDraft ? "" : activeSkinId
+    return hasCustomDraft ? "" : committedSkin.id
   }
 
   // ---- Choosing ------------------------------------------------------------
 
-  function previewById(id, screenName) {
-    var s = id === "theme" ? themeSkin : (id === "standard" ? SkinParser.standardSkin() : findSkinById(id))
+  function previewById(id, screenName, artworkOnly) {
+    var s = artworkOnly ? SkinParser.withArtwork(committedSkinFor(screenName), id)
+      : (id === "theme" ? themeSkin : (id === "standard" ? SkinParser.standardSkin() : findSkinById(id)))
     if (!s) return
     previewScreen = normalizeTarget(screenName)
     previewSkin = s
@@ -557,12 +590,13 @@ Item {
     persistState()
   }
 
-  // Right-click on the widget: the theme's skin, the classic presets and the
+  // Right-click on the widget: the theme's skin, the essential presets and the
   // saved skins, in a ring. Returns the name now on.
   function cycleSkin() {
     var ring = ["standard"]
     if (themeSkin) ring.push("theme")
-    for (var i = 0; i < classicSkins.length; i++) ring.push(classicSkins[i].id)
+    var list = essentialsSkins
+    for (var i = 0; i < list.length; i++) ring.push(list[i].id)
     for (var j = 0; j < userSkins.length; j++) ring.push(userSkins[j].id)
     if (ring.length === 0) return ""
     var current = standard ? "standard" : (usingThemeSkin ? "theme" : activeSkinId)
@@ -585,7 +619,7 @@ Item {
     if (standard) return "standard"
     if (usingThemeSkin) return "theme"
     if (hasCustomDraft) return "draft"
-    return activeSkinId
+    return committedSkin.id
   }
 
   // Omarchy's on-screen display, as volume and brightness use it: for a
@@ -610,8 +644,8 @@ Item {
     var startingDraft = !hasDraftFor(target)
     if (startingDraft) _setDraftBaseHash(target, _captureDraftBaseHash(target))
     var base = committedSkinFor(target)
-    var next = SkinParser.normalizeSkin(base, base.id, base.source)
-    next[key] = value
+    var next = key === "art" ? SkinParser.withArtwork(base, value) : SkinParser.copySkin(base)
+    if (key !== "art") next[key] = value
     if (key === "mode") {
       if (value === "edge") {
         next.edgeMargin = 0
@@ -734,12 +768,20 @@ Item {
   function syncBlur() {
     if (!isPrimary) return
     var currentBg = currentOmarchyBackground()
+    function restoreBg(targetBg) {
+      if (_blurRestorePending) return
+      _blurRestorePending = true
+      runCommand(["omarchy-bar", "background", targetBg], function(code) {
+        engine._blurRestorePending = false
+        if (code === 0 && engine.preBlurBackground === targetBg) {
+          engine.preBlurBackground = ""
+          engine.persistDebounce.restart()
+        }
+      })
+    }
     if (standard) {
       if (preBlurBackground && currentBg === "glassy") {
-        var restoreStd = preBlurBackground
-        preBlurBackground = ""
-        persistDebounce.restart()
-        runCommand(["omarchy-bar", "background", restoreStd])
+        restoreBg(preBlurBackground)
       }
       return
     }
@@ -761,10 +803,7 @@ Item {
       return
     }
     if (preBlurBackground !== "none" && preBlurBackground !== "opaque") return
-    var restore = preBlurBackground
-    preBlurBackground = ""
-    persistDebounce.restart()
-    runCommand(["omarchy-bar", "background", restore])
+    restoreBg(preBlurBackground)
   }
 
   function setPref(key, value) {
@@ -1188,17 +1227,19 @@ Item {
     var prevBaseHash = _draftBaseHashFor(target)
     if (target) {
       var prevDraft = monitorDraftFor(target)
+      var wasStandard = standard
+      clearPreview()
+      _bumpToken(target)
+      standard = false
       _setPasteUndo(target, {
         screen: target,
         monitorSkinId: monitorSkins && monitorSkins[target] ? monitorSkins[target] : "",
         hadDraft: prevDraft !== null,
         draftSkin: prevDraft ? SkinParser.normalizeSkin(prevDraft, prevDraft.id, prevDraft.source) : null,
         draftBaseHash: prevDraft !== null ? prevBaseHash : "",
-        standard: standard
+        changedStandard: wasStandard,
+        standardRevAfter: _standardRev
       })
-      clearPreview()
-      _bumpToken(target)
-      standard = false
       _setMonitorDraft(target, skin)
       _setDraftBaseHash(target, "")
     } else {
@@ -1243,7 +1284,7 @@ Item {
     clearPreview()
     _bumpToken(target)
     if (target) {
-      standard = !!snap.standard
+      if (snap.changedStandard && _standardRev === snap.standardRevAfter) standard = true
       var mons = {}
       for (var k in monitorSkins) mons[k] = monitorSkins[k]
       if (snap.monitorSkinId) mons[target] = snap.monitorSkinId
@@ -1289,6 +1330,7 @@ Item {
       {
         studioButtonPlaced: studioButtonPlaced,
         preBlurBackground: preBlurBackground,
+        presetsVersion: presetsVersion,
         draftBaseHash: hasCustomDraft ? draftBaseHash : "",
         monitorDraftBaseHashes: monitorDraftBaseHashes
       }))
@@ -1316,16 +1358,20 @@ Item {
     return true
   }
 
-  // 0.6 could save a skin as draft.toml or standard.toml. Those ids are
-  // reserved now, so the files load as "draft-saved" / "standard-saved", and
-  // a stored choice of the old id moves over instead of losing the look.
+  // Disambiguated user files (draft/standard from 0.6, or any saved file whose
+  // filename slug now matches a newly added built-in preset) load as "<id>-saved".
+  // Reserved action ids always migrate; built-in id collisions migrate once per
+  // presetsVersion bump so a later user choice of the new built-in is never moved.
   property var _renamedSkinIds: ({})
+  property bool _initialScanDone: false
   function _migrateRenamedIds() {
     var map = _renamedSkinIds || {}
     if (!stateLoaded) return
+    var migrateAll = _initialScanDone && presetsVersion < SkinParser.PRESETS_VERSION
     function moved(id) {
       var key = String(id || "")
-      if (key !== "draft" && key !== "standard") return ""
+      if (key === "theme" || key === "theme-skin") return ""
+      if (!migrateAll && key !== "draft" && key !== "standard") return ""
       return Object.prototype.hasOwnProperty.call(map, key) ? String(map[key]) : ""
     }
     var changed = false
@@ -1339,6 +1385,39 @@ Item {
       var to = moved(monitorSkins[screen])
       mons[screen] = to || monitorSkins[screen]
       if (to) changed = true
+    }
+    if (migrateAll && hasCustomDraft && customSkin && customSkin.id) {
+      var nextDraftId = moved(customSkin.id)
+      if (nextDraftId) {
+        var nextCustom = SkinParser.copySkin(customSkin)
+        nextCustom.id = nextDraftId
+        customSkin = nextCustom
+        changed = true
+      }
+    }
+    if (migrateAll && monitorDrafts) {
+      var nextMDrafts = {}
+      var mdChanged = false
+      for (var ds in monitorDrafts) {
+        var md = monitorDrafts[ds]
+        var nextMdId = md && md.id ? moved(md.id) : ""
+        if (nextMdId) {
+          var copyMd = SkinParser.copySkin(md)
+          copyMd.id = nextMdId
+          nextMDrafts[ds] = copyMd
+          mdChanged = true
+        } else {
+          nextMDrafts[ds] = md
+        }
+      }
+      if (mdChanged) {
+        monitorDrafts = nextMDrafts
+        changed = true
+      }
+    }
+    if (migrateAll) {
+      presetsVersion = SkinParser.PRESETS_VERSION
+      changed = true
     }
     if (!changed) return
     monitorSkins = mons
@@ -1354,6 +1433,7 @@ Item {
     standard = !!st.standard
     studioButtonPlaced = !!st.studioButtonPlaced
     preBlurBackground = st.preBlurBackground || ""
+    presetsVersion = st.presetsVersion || 1
     prefs = st.prefs
     monitorSkins = st.monitors || ({})
     monitorDrafts = st.monitorDrafts || ({})
@@ -1528,24 +1608,46 @@ Item {
 
   // Commands run one after another, never cancelling the one before.
   property var _commandQueue: []
+  property var _currentCommandDone: null
 
-  function runCommand(argv) {
+  // Launches GUI apps / URLs using Omarchy's scrubbed child environment when
+  // available so shell-only overrides (MALLOC_CONF, QT_QPA_PLATFORMTHEME)
+  // never leak into launched apps.
+  function launchApp(argv) {
+    if (typeof Util !== "undefined" && typeof Util.execArgv === "function") {
+      Util.execArgv(argv)
+      return
+    }
+    runCommand(argv)
+  }
+
+  function runCommand(argv, onDone) {
     var next = _commandQueue.slice()
-    // Coalesce identical consecutive commands so bursts don't evict earlier ones.
-    if (next.length > 0 && JSON.stringify(next[next.length - 1]) === JSON.stringify(argv)) {
+    // Coalesce identical consecutive fire-and-forget commands so bursts don't evict earlier ones.
+    if (!onDone && next.length > 0 && !next[next.length - 1].onDone
+        && JSON.stringify(next[next.length - 1].argv) === JSON.stringify(argv)) {
       if (!commandProc.running) _nextCommand()
       return
     }
-    next.push(argv)
-    if (next.length > 32) next = next.slice(next.length - 32)
+    next.push({ argv: argv, onDone: onDone || null })
+    // Keep pending restores ahead of disposable notifications. Even a queue
+    // full of callbacks must release the state owned by a cancelled command.
+    var dropped = null
+    if (next.length > 32) {
+      var index = next.findIndex(function(entry) { return !entry.onDone })
+      dropped = next.splice(index < 0 ? 0 : index, 1)[0]
+    }
     _commandQueue = next
+    if (dropped && dropped.onDone) dropped.onDone(-1)
     if (!commandProc.running) _nextCommand()
   }
 
   function _nextCommand() {
     if (commandProc.running || _commandQueue.length === 0) return
-    commandProc.command = _commandQueue[0]
+    var entry = _commandQueue[0]
     _commandQueue = _commandQueue.slice(1)
+    _currentCommandDone = entry.onDone || null
+    commandProc.command = entry.argv
     commandProc.running = true
     commandWatchdog.restart()
   }
@@ -1557,15 +1659,21 @@ Item {
     onTriggered: {
       if (!commandProc.running) return
       console.warn("Barcraft: command timed out, stopping: " + JSON.stringify(commandProc.command))
+      var cb = engine._currentCommandDone
+      engine._currentCommandDone = null
       commandProc.running = false
+      if (cb) cb(-1)
       Qt.callLater(engine._nextCommand)
     }
   }
 
   Process {
     id: commandProc
-    onExited: {
+    onExited: function(code) {
       commandWatchdog.stop()
+      var cb = engine._currentCommandDone
+      engine._currentCommandDone = null
+      if (cb) cb(code)
       Qt.callLater(engine._nextCommand)
     }
   }
@@ -1587,6 +1695,7 @@ Item {
     repeat: false
     onTriggered: {
       engine.settled = true
+      engine.syncBlur()
       engine.applyIconScale()
       engine.syncIntegration()
     }
@@ -1598,9 +1707,13 @@ Item {
     watchChanges: true
     printErrors: false
     onLoaded: {
-      var raw = text()
-      engine.themePalette = SkinParser.parseThemeColorsToml(raw)
-      engine.themeColors = SkinParser.themeColorMap(raw)
+      var colors = SkinParser.themeColorMap(text())
+      engine.themeColors = colors
+      engine.themePalette = SkinParser.paletteFromMap(colors)
+    }
+    onLoadFailed: {
+      engine.themePalette = []
+      engine.themeColors = ({})
     }
     onFileChanged: reload()
   }
@@ -1674,7 +1787,9 @@ Item {
     var seenScreens = {}
     for (var screen in monitorSkins) {
       seenScreens[screen] = true
-      var tag = monitorDrafts && monitorDrafts[screen] ? (monitorSkins[screen] + " (edited)") : monitorSkins[screen]
+      var tag = monitorSkins[screen]
+      if (monitorDraftFor(screen)) tag += " (edited)"
+      else if (!monitorSkinFor(screen)) tag += " (unavailable, using main)"
       mons.push(screen + "=" + tag)
     }
     for (var dScreen in monitorDrafts) {

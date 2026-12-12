@@ -22,6 +22,7 @@ BarWidget {
   // before, and must never be what the Studio edits.
   property var hostEngine: null
   property string hostScreenName: ""
+  property bool locateDone: false
   readonly property var skinEngine: hostEngine ? hostEngine : localEngineLoader.item
   readonly property string currentScreenName: hostScreenName
     || (panel && panel.screen && panel.screen.name ? panel.screen.name : "")
@@ -42,7 +43,7 @@ BarWidget {
 
   Loader {
     id: localEngineLoader
-    active: !root.hostEngine
+    active: root.locateDone && !root.hostEngine
     sourceComponent: Component {
       SkinEngine { isPrimary: false }
     }
@@ -83,7 +84,7 @@ BarWidget {
     else open()
   }
 
-  // Open on a tab: presets, colors, geometry, surface or behavior.
+  // Open on a tab: skins, colors, layout, effects or behavior.
   property string requestedTab: ""
   property int tabRequest: 0
   function openTab(tab) {
@@ -117,7 +118,17 @@ BarWidget {
     sourceComponent: Component { KitTheme {} }
   }
 
-  Component.onCompleted: Qt.callLater(root.locateEngine)
+  Component.onCompleted: {
+    locateEngine()
+    if (!hostEngine) {
+      Qt.callLater(function() {
+        root.locateEngine()
+        root.locateDone = true
+      })
+    } else {
+      locateDone = true
+    }
+  }
 
   WidgetButton {
     id: button

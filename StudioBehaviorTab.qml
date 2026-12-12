@@ -15,49 +15,54 @@ Column {
 
   StudioStandardHint { studio: tab.studio }
 
-  StudioToggleRow {
+  StudioSection {
     studio: tab.studio
-    navKey: "autoHide"
-    label: tab.studio.tr("label.autoHide", "Auto-hide")
-    hint: tab.studio.tr("label.autoHideHint", "")
-    checked: tab.look.autoHide
-    onToggled: tab.studio.engine.toggleAutoHide(tab.studio.screenTarget)
-  }
+    title: tab.studio.tr("section.visibility", "Visibility")
 
-  StudioChoiceRow {
-    studio: tab.studio
-    navKey: "autohideWhen"
-    visible: tab.look.autoHide
-    label: tab.studio.sharedLabel(tab.studio.tr("label.autohideWhen", "Hide"))
-    value: tab.studio.engine ? tab.studio.engine.prefs.autohideWhen : "always"
-    options: [
-      { value: "always", label: tab.studio.tr("autohideWhen.always", "Always") },
-      { value: "windows", label: tab.studio.tr("autohideWhen.windows", "Only with windows") }
-    ]
-    onPicked: function(v) { tab.studio.engine.setPref("autohideWhen", v) }
-  }
+    StudioToggleRow {
+      studio: tab.studio
+      navKey: "autoHide"
+      label: tab.studio.tr("label.autoHide", "Auto-hide")
+      hint: tab.studio.tr("label.autoHideHint", "")
+      checked: tab.look.autoHide
+      onToggled: tab.studio.engine.toggleAutoHide(tab.studio.screenTarget)
+    }
 
-  StudioSliderRow {
-    studio: tab.studio
-    navKey: "autohideDelay"
-    visible: tab.look.autoHide
-    label: tab.studio.sharedLabel(tab.studio.tr("label.autohideDelay", "Hide after"))
-    valueText: tab.studio.num(tab.studio.engine ? tab.studio.engine.prefs.autohideDelay : 320) + " ms"
-    minimum: 100
-    maximum: 3000
-    step: 50
-    value: tab.studio.engine ? tab.studio.engine.prefs.autohideDelay : 320
-    onChangedValue: function(v) { tab.studio.engine.setPref("autohideDelay", Math.round(v)) }
-  }
+    StudioChoiceRow {
+      studio: tab.studio
+      navKey: "autohideWhen"
+      visible: tab.look.autoHide
+      label: tab.studio.sharedLabel(tab.studio.tr("label.autohideWhen", "Hide"))
+      value: tab.studio.engine ? tab.studio.engine.prefs.autohideWhen : "always"
+      options: [
+        { value: "always", label: tab.studio.tr("autohideWhen.always", "Always") },
+        { value: "windows", label: tab.studio.tr("autohideWhen.windows", "Only with windows") }
+      ]
+      onPicked: function(v) { tab.studio.engine.setPref("autohideWhen", v) }
+    }
 
-  StudioToggleRow {
-    studio: tab.studio
-    navKey: "revealOnWorkspace"
-    visible: tab.look.autoHide
-    label: tab.studio.sharedLabel(tab.studio.tr("label.revealOnWorkspace", "Peek on workspace switch"))
-    hint: tab.studio.tr("label.revealOnWorkspaceHint", "")
-    checked: tab.studio.engine ? tab.studio.engine.prefs.revealOnWorkspace : false
-    onToggled: tab.studio.engine.setPref("revealOnWorkspace", !tab.studio.engine.prefs.revealOnWorkspace)
+    StudioSliderRow {
+      studio: tab.studio
+      navKey: "autohideDelay"
+      visible: tab.look.autoHide
+      label: tab.studio.sharedLabel(tab.studio.tr("label.autohideDelay", "Hide after"))
+      valueText: tab.studio.num(tab.studio.engine ? tab.studio.engine.prefs.autohideDelay : 320) + " ms"
+      minimum: 100
+      maximum: 3000
+      step: 50
+      value: tab.studio.engine ? tab.studio.engine.prefs.autohideDelay : 320
+      onChangedValue: function(v) { tab.studio.engine.setPref("autohideDelay", Math.round(v)) }
+    }
+
+    StudioToggleRow {
+      studio: tab.studio
+      navKey: "revealOnWorkspace"
+      visible: tab.look.autoHide
+      label: tab.studio.sharedLabel(tab.studio.tr("label.revealOnWorkspace", "Peek on workspace switch"))
+      hint: tab.studio.tr("label.revealOnWorkspaceHint", "")
+      checked: tab.studio.engine ? tab.studio.engine.prefs.revealOnWorkspace : false
+      onToggled: tab.studio.engine.setPref("revealOnWorkspace", !tab.studio.engine.prefs.revealOnWorkspace)
+    }
   }
 
   StudioSection {

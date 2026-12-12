@@ -287,22 +287,24 @@ test("auto values: parsed, kept, serialized, and the default", () => {
   assert.strictEqual(P.normalizeSkin({ radius: "round" }, "x").radius, "auto")
 })
 
-test("classic presets follow Omarchy; art presets keep their own geometry", () => {
+test("classic presets follow Omarchy sizing with distinct glass and pill corners", () => {
   const byId = Object.fromEntries(P.builtinSkins().map(s => [s.id, s]))
   for (const id of ["floating", "islands", "frosted"]) {
-    assert.strictEqual(byId[id].radius, "auto", id)
     assert.strictEqual(byId[id].sideMargin, "auto", id)
     assert.strictEqual(byId[id].height, "auto", id)
   }
+  assert.strictEqual(byId.floating.radius, "auto")
+  assert.strictEqual(byId.islands.radius, 16)
+  assert.strictEqual(byId.frosted.radius, 9)
   assert.strictEqual(byId.capsule.radius, 16)
   assert.strictEqual(byId.matrix.height, 30)
   assert.strictEqual(byId.runeforge.height, 32)
   assert.ok(!byId.rocket && !byId.barber)
 })
 
-test("preset #8 statusline is a compact high-contrast developer preset", () => {
+test("built-in presets include statusline and amiga with expected defaults", () => {
   const list = P.builtinSkins()
-  assert.strictEqual(list.length, 9)
+  assert.strictEqual(list.length, 27)
   const dev = list.find(s => s.id === "statusline")
   assert.ok(dev)
   assert.strictEqual(dev.id, "statusline")
@@ -487,20 +489,22 @@ test("parseSkinLibrary resolves custom preset inheritance in one pass regardless
   assert.strictEqual(byId["a-grandchild"].radius, 20)
 })
 
-test("parseSkinLibrary breaks preset cycles and lets a user file inherit from a same-named built-in", () => {
+test("parseSkinLibrary breaks preset cycles and disambiguates a user file sharing a built-in name while inheriting from it", () => {
   const dirs = ["/demo/skins"]
   const rows = [
     { path: "/demo/skins/loop-a.toml", text: "[bar-skin]\nname = \"Loop A\"\npreset = \"loop-b\"\nheight = 36\n" },
     { path: "/demo/skins/loop-b.toml", text: "[bar-skin]\nname = \"Loop B\"\npreset = \"loop-a\"\nradius = 14\n" },
     { path: "/demo/skins/islands.toml", text: "[bar-skin]\nname = \"My Islands\"\npreset = \"islands\"\nheight = 42\n" }
   ]
-  const skins = P.parseSkinLibrary(rows, dirs, P.builtinSkins())
-  const byId = Object.fromEntries(skins.map(s => [s.id, s]))
+  const lib = P.parseSkinLibraryDetailed(rows, dirs, P.builtinSkins())
+  const byId = Object.fromEntries(lib.skins.map(s => [s.id, s]))
   assert.strictEqual(byId["loop-a"].height, 36)
   assert.strictEqual(byId["loop-b"].radius, 14)
-  assert.strictEqual(byId["islands"].mode, "islands")
-  assert.strictEqual(byId["islands"].height, 42)
-  assert.strictEqual(byId["islands"].blur, true)
+  assert.strictEqual(byId["islands"], undefined, "user file must not shadow built-in islands id")
+  assert.strictEqual(byId["islands-saved"].mode, "islands")
+  assert.strictEqual(byId["islands-saved"].height, 42)
+  assert.strictEqual(byId["islands-saved"].blur, true)
+  assert.strictEqual(lib.renamedIds.islands, "islands-saved")
 })
 
 test("classifySkinWatchEvent handles edits, renames, temp files, and created/removed skin dirs", () => {
@@ -549,6 +553,7 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   const md5 = s => crypto.createHash("md5").update(String(s), "utf8").digest("hex")
   const ctx = vm.createContext({
     SkinParser: P,
+    OmarchyFiles: P,
     Qt: { md5 },
     console,
     userSkins: [],
@@ -558,6 +563,7 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
     legacySkinsDir: "/demo/legacy-skins",
     revision: 0,
     standard: false,
+    _standardRev: 0,
     followTheme: false,
     themeSkin: null,
     activeSkinId: "statusline",
@@ -587,10 +593,10 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
     persistDebounce: { restart: () => { debounces++ } },
     persistState: () => { persists++ },
     notice: (key, arg, isError) => { notices.push({ key, arg, isError }) },
-    text: JSON.stringify([
+    text: JSON.stringify({ truncated: 0, rows: [
       { path: "/demo/skins/child.toml", text: "[bar-skin]\nname = \"Child\"\npreset = \"base\"\n" },
       { path: "/demo/skins/base.toml", text: "[bar-skin]\nname = \"Base\"\nheight = 48\nedge-margin = 8\n" }
-    ])
+    ].map(row => ({ ...row, hash: md5(row.text) })) })
   })
   ctx.store = {
     userSkinsDir: ctx.userSkinsDir,
@@ -630,10 +636,10 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   const fns = [
     "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft", "_setPasteUndo", "canUndoPasteFor",
     "_draftBaseHashFor", "_setDraftBaseHash", "_captureDraftBaseHash",
-    "findSkinById", "monitorSkinFor", "monitorDraftFor", "hasMonitorSkin", "hasDraftFor",
+    "findSkinById", "monitorSkinFor", "monitorDraftFor", "hasMonitorAssignment", "hasMonitorSkin", "hasDraftFor",
     "committedSkinFor", "skinForScreen", "standardFor", "targetBaseId", "isSkinShared",
     "barSizePxOf", "edgePxOf", "zoneFor", "chosenIdFor",
-    "clearPreview", "clearPasteUndo", "currentName", "updateField",
+    "previewById", "clearPreview", "clearPasteUndo", "currentName", "updateField",
     "exportToml", "importText", "undoPaste", "selectSkin", "selectForScreen", "resetTarget", "resetToPreset"
   ]
   vm.runInContext("var engine = this;\n" + fns.map(method).join("\n"), ctx)
@@ -646,6 +652,21 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   // Re-scanning identical files does not bump revision.
   vm.runInContext("(function(){" + scanHandler + "})()", ctx)
   assert.strictEqual(ctx.revision, 1)
+
+  const before = ctx.text
+  const scan = JSON.parse(before)
+  const warn = []
+  ctx.console = { warn: msg => warn.push(msg) }
+  for (const invalid of [{}, { ...scan, truncated: -1 }, { ...scan, rows: [{ ...scan.rows[0], hash: "" }] },
+    { ...scan, rows: [{ ...scan.rows[0], path: "/outside.toml" }] }, { ...scan, rows: [scan.rows[0], scan.rows[0]] }]) {
+    ctx.text = JSON.stringify(invalid)
+    vm.runInContext("(function(){" + scanHandler + "})()", ctx)
+    assert.strictEqual(ctx.userSkins.length, 2)
+    assert.strictEqual(ctx.revision, 1)
+  }
+  assert.strictEqual(warn.length, 5)
+  ctx.text = before
+  ctx.console = console
 
   // 2) Secondary monitor zone uses that monitor's committed skin size, and hovering a preview leaves it alone.
   assert.strictEqual(ctx.zoneFor("DP-1").sizePx, 26)
@@ -667,6 +688,17 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   assert.ok(/height\s*=\s*26/.test(ctx.exportToml("")))
   assert.ok(debounces > 0)
 
+  const draft = ctx.committedSkinFor("DP-2")
+  ctx.previewById("tokyo-night", "DP-2", true)
+  assert.strictEqual(ctx.skinForScreen("DP-2").art, "tokyo-night")
+  assert.strictEqual(ctx.skinForScreen("DP-2").height, 36)
+  assert.strictEqual(ctx.committedSkinFor("DP-2"), draft)
+  assert.strictEqual(ctx.skinForScreen("DP-1").art, "none")
+  ctx.previewById("tokyo-night", "DP-2", false)
+  assert.strictEqual(ctx.skinForScreen("DP-2").height, 30)
+  ctx.clearPreview()
+  assert.strictEqual(ctx.skinForScreen("DP-2"), draft)
+
   // 4) Per-screen paste + undo only affect that monitor.
   assert.strictEqual(ctx.importText("[bar-skin]\nname = \"Portrait\"\nheight = 44\n", "DP-2"), true)
   assert.strictEqual(ctx.committedSkinFor("DP-2").name, "Portrait")
@@ -676,6 +708,19 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   assert.strictEqual(ctx.canUndoPasteFor(""), false)
   assert.strictEqual(ctx.undoPaste("DP-2"), true)
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 36)
+
+  // 4b) Standard preview & multi-monitor standardFor scoping + paste undo standard guard.
+  ctx.previewScreen = ""
+  ctx.previewSkin = P.standardSkin()
+  assert.strictEqual(ctx.standardFor(""), true, "hovering Omarchy tile previews standard on Main")
+  assert.strictEqual(ctx.standardFor("DP-2"), true, "hovering Omarchy tile previews standard on overridden monitor")
+  ctx.standard = true
+  ctx.previewSkin = P.builtinSkins().find(s => s.id === "frosted")
+  assert.strictEqual(ctx.standardFor(""), false, "hovering Main skin previews non-standard on Main")
+  assert.strictEqual(ctx.standardFor("DP-1"), false, "hovering Main skin previews non-standard on inheriting monitor")
+  assert.strictEqual(ctx.standardFor("DP-2"), true, "hovering Main skin keeps overridden monitor in standard mode")
+  ctx.clearPreview()
+  ctx.standard = false
 
   // 5) Strict paste: typo or unknown preset alongside valid name preserves current draft and undo history.
   const prevLen = notices.length
@@ -725,6 +770,12 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   assert.strictEqual(ctx.hasMonitorSkin("DP-2"), false)
   assert.strictEqual(ctx.committedSkinFor("DP-2").name, "Statusline")
   assert.ok(persists > 0)
+  ctx.monitorSkins["DP-2"] = "retired-skin"
+  assert.strictEqual(ctx.hasMonitorAssignment("DP-2"), true)
+  assert.strictEqual(ctx.hasMonitorSkin("DP-2"), false)
+  assert.strictEqual(ctx.committedSkinFor("DP-2").name, "Statusline")
+  ctx.selectForScreen("DP-2", "")
+  assert.strictEqual(ctx.hasMonitorAssignment("DP-2"), false)
   // Reset discards the Main draft but leaves Omarchy standard on; resetToPreset switches it off.
   ctx.standard = true
   ctx.hasCustomDraft = true
@@ -801,7 +852,7 @@ test("skin library: renamed reserved slugs never duplicate, and presets naming t
     { path: "/demo/legacy/standard-saved.toml", text: "[bar-skin]\nname = \"Other\"\nheight = 44\n" }
   ], ["/demo/skins", "/demo/legacy"], P.builtinSkins())
   const ids = lib.skins.map(s => s.id)
-  assert.strictEqual(JSON.stringify(ids), JSON.stringify(["standard-saved", "child"]))
+  assert.strictEqual(JSON.stringify(ids), JSON.stringify(["standard-saved-2", "child", "standard-saved"]))
   assert.strictEqual(lib.skins[0].path, "/demo/skins/standard.toml")
   assert.strictEqual(lib.skins[1].height, 38)
   assert.strictEqual(lib.diagnostics.length, 0)
@@ -1210,6 +1261,7 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
     builtinSkins: P.builtinSkins(),
     revision: 0,
     standard: false,
+    _standardRev: 0,
     followTheme: false,
     themeSkin: null,
     activeSkinId: "capsule",
@@ -1326,7 +1378,7 @@ test("Bar.qml restricts clear-bar transparency, mist, and Quake console blend to
   const barQml = fs.readFileSync(path.join(__dirname, "..", "Bar.qml"), "utf8")
   assert.ok(/readonly property bool screenTransparent:\s*pskin\.standard && root\.transparent/.test(barQml))
   const surfaceBlocks = barQml.match(/SkinSurface\s*\{[\s\S]*?\n\s*\}/g) || []
-  assert.strictEqual(surfaceBlocks.length, 7, "expected 7 SkinSurface instances in Bar.qml")
+  assert.strictEqual(surfaceBlocks.length, 8, "expected 8 SkinSurface instances in Bar.qml (including notched center pill)")
   for (const block of surfaceBlocks) {
     assert.ok(/transparent:\s*barWindow\.screenTransparent/.test(block), "SkinSurface must use barWindow.screenTransparent")
     assert.ok(!/transparent:\s*root\.transparent/.test(block), "SkinSurface must not bind root.transparent directly")
@@ -1357,6 +1409,7 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
   assert.ok(mBg && mSync, "currentOmarchyBackground and syncBlur must exist in SkinEngine.qml")
 
   const calls = []
+  let nextExitCode = 0
   const ctx = vm.createContext({
     isPrimary: true,
     standard: false,
@@ -1365,10 +1418,14 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
     barTransparent: true,
     barConfig: { background: "none" },
     preBlurBackground: "",
+    _blurRestorePending: false,
     persistDebounce: { restart() {} },
-    runCommand(argv) { calls.push(Array.from(argv)) }
+    runCommand(argv, onDone) {
+      calls.push(Array.from(argv))
+      if (typeof onDone === "function") onDone(nextExitCode)
+    }
   })
-  vm.runInContext(mBg[1] + "\n" + mSync[1], ctx)
+  vm.runInContext("var engine = this;\n" + mBg[1] + "\n" + mSync[1], ctx)
 
   // 1. Floating on default Omarchy 4.6 Clear Bar: leaves background untouched.
   ctx.syncBlur()
@@ -1419,6 +1476,22 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
   ctx.syncBlur()
   assert.strictEqual(ctx.preBlurBackground, "")
   assert.strictEqual(calls.length, before)
+
+  // 7. Failed background restore retains preBlurBackground so the next sync can retry.
+  ctx.barConfig = { background: "none" }
+  ctx.barGlassy = false
+  ctx.committedBlur = true
+  ctx.syncBlur()
+  assert.strictEqual(ctx.preBlurBackground, "none")
+  ctx.barConfig = { background: "glassy" }
+  ctx.barGlassy = true
+  ctx.committedBlur = false
+  nextExitCode = 1
+  ctx.syncBlur()
+  assert.strictEqual(ctx.preBlurBackground, "none", "failed restore must retain preBlurBackground")
+  nextExitCode = 0
+  ctx.syncBlur()
+  assert.strictEqual(ctx.preBlurBackground, "", "successful retry clears preBlurBackground")
 })
 
 test("slugify and library scan: leading underscore, .TOML case, and newline parent dirs", () => {
@@ -1534,6 +1607,263 @@ test("stateFromJson survives non-primitive objects in draft and preference field
   })
   assert.ok(st.draft && st.draft.mode === "floating")
   assert.strictEqual(st.prefs.autohideWhen, "always")
+})
+
+test("all built-in presets round-trip cleanly, keep iconScale=1, carry en/de i18n, and pass WCAG 4.5:1 auto-ink contrast", () => {
+  const fs = require("fs")
+  const path = require("path")
+  const en = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "i18n", "en.json"), "utf8"))
+  const de = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "i18n", "de.json"), "utf8"))
+  const list = P.builtinSkins()
+  assert.strictEqual(list.length, 27, "expected 27-preset gallery (8 essentials + 16 Omarchy signatures + 3 Wild Craft)")
+  const seen = new Set()
+  const validGroups = new Set(["essentials", "omarchy", "wild"])
+  for (const s of list) {
+    assert.ok(!seen.has(s.id), "duplicate built-in id: " + s.id)
+    seen.add(s.id)
+    assert.strictEqual(s.iconScale, 1, s.id + " must not mutate global shell.toml iconScale")
+    assert.ok(validGroups.has(s.group), s.id + " must declare a valid group")
+    if (s.group === "omarchy") {
+      const texPath = path.join(__dirname, "..", "assets", "skins", s.art + ".png")
+      assert.ok(fs.existsSync(texPath), "missing PNG texture asset for " + s.id + ": " + texPath)
+      assert.strictEqual(P.isTextureArt(s.art), true, s.id + " must register in TEXTURE_ART_META")
+      const meta = P.textureArtMeta(s.art)
+      assert.ok(meta && meta.cap > 0, s.id + " must declare positive end-cap width")
+    }
+    assert.ok(typeof en["skin." + s.id] === "string" && en["skin." + s.id].length > 0, "missing en i18n for " + s.id)
+    assert.ok(typeof de["skin." + s.id] === "string" && de["skin." + s.id].length > 0, "missing de i18n for " + s.id)
+    const toml = P.serializeToml(s)
+    const inspected = P.inspectToml(toml, s.id, "user", id => list.find(x => x.id === id) || null)
+    assert.strictEqual(inspected.errors.length, 0, s.id + " TOML round-trip errors: " + JSON.stringify(inspected.errors))
+    assert.strictEqual(inspected.skin.mode, s.mode, s.id + " mode round-trip")
+    assert.strictEqual(inspected.skin.fill, s.fill, s.id + " fill round-trip")
+    assert.strictEqual(inspected.skin.bezel, s.bezel, s.id + " bezel round-trip")
+    assert.strictEqual(inspected.skin.border, s.border, s.id + " border round-trip")
+    assert.strictEqual(inspected.skin.visibility, s.visibility, s.id + " visibility round-trip")
+    assert.strictEqual(inspected.skin.width, s.width, s.id + " width round-trip")
+    assert.strictEqual(inspected.skin.art, s.art, s.id + " art round-trip")
+    assert.strictEqual(inspected.skin.themeTint, s.themeTint, s.id + " themeTint round-trip")
+  }
+
+  // Simulate SkinLook's WCAG auto-ink choice across representative dark & light palettes.
+  const palettes = [
+    { name: "tokyo-night", background: "#1a1b26", darker_background: "#13141c", lighter_background: "#24283b", foreground: "#c0caf5", accent: "#7aa2f7" },
+    { name: "rose-pine", background: "#191724", darker_background: "#13111c", lighter_background: "#26233a", foreground: "#e0def4", accent: "#ebbcba" },
+    { name: "gruvbox", background: "#282828", darker_background: "#1d2021", lighter_background: "#3c3836", foreground: "#ebdbb2", accent: "#d79921" },
+    { name: "catppuccin-latte", background: "#eff1f5", darker_background: "#dce0e8", lighter_background: "#ffffff", foreground: "#4c4f69", accent: "#1e66f5" },
+    { name: "white", background: "#ffffff", darker_background: "#eceef2", lighter_background: "#f8f9fb", foreground: "#1b1d24", accent: "#3b82f6" }
+  ]
+  const hexRgb = h => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255]
+  const srgb = c => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
+  const lum = rgb => 0.2126 * srgb(rgb[0]) + 0.7152 * srgb(rgb[1]) + 0.0722 * srgb(rgb[2])
+  const ratio = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05) }
+  const resolveRef = (ref, pal) => {
+    if (!ref) return ""
+    if (ref.startsWith("#")) return ref
+    if (ref.startsWith("theme.")) return pal[ref.slice(6)] || ""
+    return ""
+  }
+  for (const s of list) {
+    if (s.art !== "none") continue
+    for (const pal of palettes) {
+      const bgHex = resolveRef(s.customBackground, pal) || pal.background
+      const surfaces = [hexRgb(bgHex)]
+      if (s.fill === "gradient") {
+        const gHex = resolveRef(s.gradientTo, pal) || pal.accent
+        surfaces.push(hexRgb(gHex))
+      }
+      let fg = s.customForeground ? hexRgb(resolveRef(s.customForeground, pal)) : hexRgb(pal.foreground)
+      const worstBase = Math.min(...surfaces.map(sf => ratio(sf, fg)))
+      if (!s.customForeground && (s.customBackground || s.fill === "gradient") && worstBase < 4.5) {
+        const dark = hexRgb("#111318"), light = hexRgb("#f2f5fa")
+        const dWorst = Math.min(...surfaces.map(sf => ratio(sf, dark)))
+        const lWorst = Math.min(...surfaces.map(sf => ratio(sf, light)))
+        fg = dWorst >= lWorst ? dark : light
+      }
+      const worst = Math.min(...surfaces.map(sf => ratio(sf, fg)))
+      assert.ok(worst >= 4.5, `${s.id} on ${pal.name} contrast ${worst.toFixed(2)} < 4.5`)
+    }
+  }
+})
+
+test("new built-in preset ids disambiguate colliding user skins, pin saved slugs, and track presetsVersion", () => {
+  const lib = P.parseSkinLibraryDetailed([
+    { path: "/demo/skins/crystal.toml", text: "[bar-skin]\nname = \"My Crystal\"\nheight = 40\n" },
+    { path: "/demo/skins/liquid.toml", text: "[bar-skin]\nname = \"My Liquid\"\npreset = \"liquid\"\nheight = 38\n" },
+    { path: "/demo/skins/tokyo-night.toml", text: "[bar-skin]\nname = \"My Tokyo Night\"\npreset = \"tokyo-night\"\ntheme-tint = true\n" },
+    { path: "/demo/skins/empty-only.toml", text: "[bar-skin]\n" },
+    { path: "/demo/legacy/empty-only.toml", text: "[bar-skin]\nname = \"Recovered\"\nheight = 34\n" }
+  ], ["/demo/skins", "/demo/legacy"], P.builtinSkins())
+  const byId = Object.fromEntries(lib.skins.map(s => [s.id, s]))
+  assert.strictEqual(byId["crystal"], undefined)
+  assert.strictEqual(byId["crystal-saved"].height, 40)
+  assert.strictEqual(lib.renamedIds.crystal, "crystal-saved")
+  assert.strictEqual(byId["liquid-saved"].bezel, "glass")
+  assert.strictEqual(byId["liquid-saved"].height, 38)
+  assert.strictEqual(byId["tokyo-night-saved"].art, "tokyo-night")
+  assert.strictEqual(byId["tokyo-night-saved"].themeTint, true)
+  assert.strictEqual(byId["empty-only"].name, "Recovered", "empty current [bar-skin] must not hide valid legacy sibling")
+
+  const pinned = P.pinnedScanSlugs("crystal-saved", { "DP-2": "liquid-saved" }, null, {}, [], P.builtinSkins(), [])
+  assert.ok(pinned.includes("crystal"), "pinnedScanSlugs must pin original filename slug for disambiguated built-in")
+  assert.ok(pinned.includes("liquid"))
+
+  const legacyState = P.stateFromJson({ skin: "crystal" })
+  assert.strictEqual(legacyState.presetsVersion, 1)
+  const v2Json = P.stateToJson("crystal", true, null, {}, {}, false, {}, { presetsVersion: P.PRESETS_VERSION })
+  assert.strictEqual(v2Json.presetsVersion, P.PRESETS_VERSION)
+  assert.strictEqual(P.stateFromJson(v2Json).presetsVersion, P.PRESETS_VERSION)
+})
+
+test("applyBarIconOverrides guards root bar.* / inline bar table and multiline array brackets", () => {
+  const dotted = "bar.icon-size = 14\n[theme]\nname = \"x\"\n"
+  assert.strictEqual(P.applyBarIconOverrides(dotted, 1.25), dotted, "must not append duplicate [bar] when root bar.* exists")
+
+  const inlineBar = "bar = { icon-size = 14 }\n"
+  assert.strictEqual(P.applyBarIconOverrides(inlineBar, 1.25), inlineBar, "must not append duplicate [bar] when inline bar table exists")
+
+  const multiArr = "[theme]\nmatrix = [\n  [1, 2],\n  [3, 4]\n]\n\n[bar]\nheight = 30\n"
+  const scaled = P.applyBarIconOverrides(multiArr, 1.25)
+  assert.strictEqual((scaled.match(/^\[bar\]/gm) || []).length, 1, "multiline array brackets must not break section parsing")
+  assert.strictEqual(P.applyBarIconOverrides(scaled, 1.0), multiArr)
+})
+
+test("applyMenuBlock ignores fence lines inside nested JSONC objects and non-exact end markers", () => {
+  const nested = "{\n  \"nested\": {\n    // barcraft:begin\n    \"keep\": true\n    // barcraft:end\n  }\n}\n"
+  const out = P.applyMenuBlock(nested, [["Barcraft", "cmd"]])
+  assert.ok(out.indexOf("\"keep\": true") !== -1, "nested object content must never be stripped")
+  assert.ok(out.indexOf("\"Barcraft\": \"cmd\"") !== -1, "root menu block must still be inserted")
+
+  const badEnd = "{\n  // barcraft:begin\n  \"a\": 1,\n  // barcraft:end-not-really\n  \"keep\": 2\n}\n"
+  assert.strictEqual(P.applyMenuBlock(badEnd, null), badEnd, "non-exact end marker must not close the fence")
+})
+
+test("menu updates preserve user entries, nested arrays, malformed JSONC and ambiguous fences", () => {
+  const name = "appearance.top-bar.barcraft"
+  const rows = [[name, { label: "Barcraft" }]]
+  const nested = '{\n  "items": [\n    // barcraft:begin\n    {"text":"} // /*"},\n    // barcraft:end\n  ],\n  "enabled": true /* tail */\n}\n'
+  const updated = P.applyMenuBlock(nested, rows)
+  assert.ok(updated.includes('{"text":"} // /*"}'))
+  assert.ok(updated.includes('"enabled": true, /* tail */'))
+  assert.strictEqual(P.applyMenuBlock(updated, rows), updated)
+  const owned = P.applyMenuBlock("", rows)
+  for (const input of [
+    owned.replace("barcraft:begin", "barcraft:begin other"),
+    owned.replace("// barcraft:end", '"user": {"action":"mine"},\n  // barcraft:end'),
+    owned.replace("// barcraft:end", "// barcraft:end\n  // barcraft:begin\n  // barcraft:end"),
+    '{"user":[1,2}', '{"broken": }', '{"ok":1} /*', '{"number": 1 2}', '{"bad": "x}',
+    '{"appearance.top-bar.barcraft":{"label":"Mine"}}'
+  ]) {
+    assert.strictEqual(P.applyMenuBlock(input, rows), input)
+    assert.strictEqual(P.applyMenuBlock(input, null), input)
+  }
+})
+
+test("signature art accepts only registered strings and every PNG matches its clip dimensions", () => {
+  const fs = require("fs")
+  const dir = path.join(__dirname, "..", "assets", "skins")
+  const ids = P.builtinSkins().filter(x => x.group === "omarchy").map(x => x.art)
+  assert.deepStrictEqual(P.TEXTURE_ART_IDS, ids)
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ids.map(id => id + ".png").concat("details").sort())
+  for (const id of ids) {
+    const file = path.join(dir, id + ".png")
+    assert.ok(fs.lstatSync(file).isFile())
+    const data = fs.readFileSync(file)
+    assert.strictEqual(data.subarray(0, 8).toString("hex"), "89504e470d0a1a0a")
+    assert.strictEqual(data.readUInt32BE(16), P.TEXTURE_WIDTH)
+    assert.strictEqual(data.readUInt32BE(20), P.TEXTURE_HEIGHT)
+    assert.ok(P.textureArtMeta(id).cap * 2 < P.TEXTURE_WIDTH)
+  }
+  for (const id of ["../lumon", "file:///tmp/other", "https://example.invalid", "__proto__", "constructor",
+    "toString", ["lumon"], null, Object.create(null)]) {
+    assert.strictEqual(P.textureArtMeta(id), null)
+  }
+})
+
+test("signature ornaments stay local and fit within their reserved space", () => {
+  const fs = require("fs")
+  const dir = path.join(__dirname, "..", "assets", "skins", "details")
+  const marks = new Set()
+  for (const id of P.TEXTURE_ART_IDS) {
+    const meta = P.textureArtMeta(id)
+    for (const [name, inset] of [[meta.startMark, meta.left], [meta.endMark, meta.right]]) {
+      if (!name) continue
+      assert.match(name, /^[a-z-]+$/)
+      assert.ok(inset > 0)
+      marks.add(name + ".svg")
+      const file = path.join(dir, name + ".svg")
+      assert.ok(fs.lstatSync(file).isFile())
+      const svg = fs.readFileSync(file, "utf8")
+      assert.doesNotMatch(svg, /<!DOCTYPE|<script|<image|href=|url\((?!#)/i)
+      const size = svg.match(/viewBox="0 0 (\d+) 64"/)
+      assert.ok(size && Math.round(Number(size[1]) * 30 / 64) === inset, name)
+    }
+  }
+  assert.deepStrictEqual([...marks].sort(), fs.readdirSync(dir).sort())
+  for (const length of [60, 100, 420, 864, 1536]) {
+    assert.ok(2 * P.endLimit(length) <= length * 0.61)
+    const city = P.textureArtMeta("tokyo-night")
+    const extent = Math.min(P.endLimit(length), Math.round(city.cap * 30 / 64))
+    assert.ok(Math.min(city.left, city.right) + 4 >= extent)
+  }
+})
+
+test("reserved-name disambiguation is stable when pinning reverses directory order", () => {
+  const files = ["liquid", "liquid-saved", "liquid-saved-2"].map(name => ({
+    path: "/demo/" + name + ".toml", text: '[bar-skin]\nheight = 30\nname = "' + name + '"\n'
+  }))
+  for (const rows of [files, files.slice().reverse()]) {
+    const lib = P.parseSkinLibraryDetailed(rows, ["/demo"], P.builtinSkins())
+    assert.strictEqual(lib.renamedIds.liquid, "liquid-saved-3")
+    assert.deepStrictEqual(Object.fromEntries(lib.skins.map(x => [x.name, x.id])), {
+      liquid: "liquid-saved-3", "liquid-saved": "liquid-saved", "liquid-saved-2": "liquid-saved-2"
+    })
+  }
+})
+
+test("artwork only preserves layout, clears preset ink and leaves the original intact", () => {
+  const skins = P.builtinSkins()
+  const liquid = skins.find(s => s.id === "liquid")
+  for (const skin of skins.filter(s => s.art !== "none")) {
+    const changed = P.withArtwork(liquid, skin.art)
+    assert.deepStrictEqual(changed, { ...liquid, art: skin.art })
+    assert.deepStrictEqual(P.withArtwork(changed, "none"), liquid)
+    assert.ok(P.artworkInk(skin.art), skin.id)
+    assert.strictEqual(P.withArtwork(skin, "none").customForeground, "")
+  }
+  assert.strictEqual(liquid.art, "none")
+  assert.strictEqual(P.withArtwork(liquid, "../unknown").art, "none")
+  const amiga = skins.find(s => s.id === "amiga")
+  const light = P.withArtwork(amiga, "farbenlehre")
+  assert.strictEqual(light.customForeground, "")
+  assert.strictEqual(P.artworkInk(light.art), "#1b1d22")
+  assert.strictEqual(P.withArtwork({ ...amiga, customForeground: "theme.red" }, "matrix").customForeground, "theme.red")
+})
+
+test("signature changes switch default ink while retaining explicit custom ink", () => {
+  const fs = require("fs"), vm = require("vm")
+  const text = fs.readFileSync(path.join(__dirname, "..", "SkinEngine.qml"), "utf8")
+  const fn = text.match(/^  (function updateField\([^\n]*\) \{[\s\S]*?^  \})/m)[1]
+  const ctx = vm.createContext({
+    SkinParser: P, normalizeTarget: () => "", clearPreview() {}, hasDraftFor: () => true,
+    committedSkinFor: () => ctx.customSkin, _bumpToken() {}, persistDebounce: { restart() {} },
+    revision: 0, customSkin: P.builtinSkins().find(s => s.id === "farbenlehre")
+  })
+  vm.runInContext(fn, ctx)
+  ctx.updateField("art", "tokyo-night")
+  assert.strictEqual(ctx.customSkin.customForeground, "")
+  ctx.updateField("customForeground", "#aabbcc")
+  ctx.updateField("art", "lumon")
+  assert.strictEqual(ctx.customSkin.customForeground, "#aabbcc")
+})
+
+test("icon scaling leaves conflicting tables and unfinished TOML edits untouched", () => {
+  for (const raw of [
+    'bar = "value"\n', '[[bar]]\nname = "entry"\n', '[bar]\n[bar]\n',
+    'bar.height = 30\n[bar]\n', 'values = [1, 2,\n', 'text = """still typing\n'
+  ]) {
+    assert.strictEqual(P.applyBarIconOverrides(raw, 1.25), raw)
+  }
 })
 
 console.log("SkinParser: " + passed + " tests passed")
