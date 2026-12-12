@@ -75,7 +75,7 @@ jobs:
             qml6-module-qtquick-templates \
             qml6-module-qtquick-window \
             qml6-module-qttest \
-            libqt6svg6 \
+            qt6-svg-plugins \
             libgl1 \
             libegl1 \
             libxkbcommon0
