@@ -122,6 +122,7 @@ BarWidget {
     locateEngine()
     if (!hostEngine) {
       Qt.callLater(function() {
+        if (!root) return
         root.locateEngine()
         root.locateDone = true
       })

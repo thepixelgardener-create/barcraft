@@ -340,7 +340,7 @@ Item {
           }
         }
         onExited: function(code, status) {
-          reader.exitCode = code
+          reader.exitCode = status === 0 ? code : -1
           reader.procExited = true
           reader.maybeFinish()
         }

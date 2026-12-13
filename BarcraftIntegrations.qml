@@ -91,14 +91,16 @@ Item {
     var want = !!(engine && engine.prefs && engine.prefs.omarchyMenu)
 
     var conflict = false
+    var touched = false
     store.editSharedFile(menuExtensionPath, function(current) {
       if (!want && current.indexOf("barcraft:begin") < 0) return null
+      touched = true
       var next = OmarchyFiles.menuEdit(current, want ? integrations.menuEntries() : null)
       conflict = next === null
       return next
     }, function(ok) {
       integrations._menuSyncBusy = false
-      if (conflict || !ok) {
+      if (conflict || (!ok && (want || touched))) {
         console.warn("Barcraft: could not safely update " + integrations.menuExtensionPath)
         integrations.notice("status.menuConflict", "", true)
       }
@@ -127,15 +129,20 @@ Item {
           finish()
           return
         }
-        store.writeFile(integrations.updateHookPath, integrations.updateHookScript(), function() { finish() },
-          { expect: "missing", chmodExec: true })
+        store.writeFile(integrations.updateHookPath, integrations.updateHookScript(), function(ok) {
+          if (!ok) integrations.notice("status.hookWriteFailed", "post-update.d/barcraft-sync", true)
+          finish()
+        }, { expect: "missing", chmodExec: true })
         return
       }
 
       var pristine = status === "ok"
         && OmarchyFiles.isPristineUpdateHook(text, Qt.md5, integrations.legacyUpdateHookScripts())
       if (pristine && !want) {
-        store.removeFileIfUnchanged(integrations.updateHookPath, Qt.md5(text), function() { finish() })
+        store.removeFileIfUnchanged(integrations.updateHookPath, Qt.md5(text), function(ok) {
+          if (!ok) integrations.notice("status.hookRemoveFailed", "post-update.d/barcraft-sync", true)
+          finish()
+        })
         return
       }
       if (pristine) {
@@ -144,8 +151,10 @@ Item {
           finish()
           return
         }
-        store.writeFile(integrations.updateHookPath, desired, function() { finish() },
-          { expect: Qt.md5(text) })
+        store.writeFile(integrations.updateHookPath, desired, function(ok) {
+          if (!ok) integrations.notice("status.hookWriteFailed", "post-update.d/barcraft-sync", true)
+          finish()
+        }, { expect: Qt.md5(text) })
         return
       }
       if (!want) {

@@ -103,7 +103,7 @@ Column {
     step: 1
     value: Math.min(maximum, tab.look.radius)
     onChangedValue: function(v) { tab.studio.engine.updateField("radius", Math.round(v), tab.studio.screenTarget) }
-    onAutoToggled: tab.studio.engine.updateField("radius", isAuto ? tab.look.radius : "auto", tab.studio.screenTarget)
+    onAutoToggled: tab.studio.engine.updateField("radius", isAuto ? Math.min(maximum, tab.look.radius) : "auto", tab.studio.screenTarget)
   }
 
   StudioSliderRow {

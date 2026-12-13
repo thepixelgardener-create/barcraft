@@ -1492,6 +1492,34 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
   nextExitCode = 0
   ctx.syncBlur()
   assert.strictEqual(ctx.preBlurBackground, "", "successful retry clears preBlurBackground")
+
+  // 8. Returning to a blur skin while a restore is in flight re-enables glassy
+  //    and keeps preBlurBackground intact for a future leave.
+  let deferredRestore = null
+  ctx.barConfig = { background: "none" }
+  ctx.barGlassy = false
+  ctx.committedBlur = true
+  ctx.syncBlur()
+  assert.strictEqual(ctx.preBlurBackground, "none")
+  ctx.barConfig = { background: "glassy" }
+  ctx.barGlassy = true
+  ctx.committedBlur = false
+  ctx.runCommand = (argv, onDone) => {
+    calls.push(Array.from(argv))
+    if (typeof onDone === "function") deferredRestore = onDone
+  }
+  ctx.syncBlur()
+  assert.strictEqual(ctx._blurRestorePending, true)
+  assert.ok(typeof deferredRestore === "function")
+  // User picks a blur skin before the restore finishes.
+  ctx.committedBlur = true
+  ctx.syncBlur()
+  const callsBeforeComplete = calls.length
+  deferredRestore(0)
+  assert.strictEqual(ctx._blurRestorePending, false)
+  assert.strictEqual(ctx.preBlurBackground, "none", "preBlurBackground must survive re-enabling blur")
+  assert.strictEqual(calls.length, callsBeforeComplete + 1)
+  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "glassy"])
 })
 
 test("slugify and library scan: leading underscore, .TOML case, and newline parent dirs", () => {
@@ -1864,6 +1892,112 @@ test("icon scaling leaves conflicting tables and unfinished TOML edits untouched
   ]) {
     assert.strictEqual(P.applyBarIconOverrides(raw, 1.25), raw)
   }
+})
+
+test("applyConfigBlock suppresses Barcraft's own persisted stateJson echo including presetsVersion", () => {
+  const fs = require("fs"), vm = require("vm")
+  const text = fs.readFileSync(path.join(__dirname, "..", "SkinEngine.qml"), "utf8")
+  const method = name => text.match(new RegExp(`^  (function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^  \\})`, "m"))[1]
+  let applied = 0
+  const ctx = vm.createContext({
+    SkinParser: P,
+    console,
+    Qt: { callLater() {} },
+    activeSkinId: "liquid",
+    followTheme: true,
+    hasCustomDraft: false,
+    customSkin: null,
+    prefs: P.normalizePrefs({}),
+    monitorSkins: { "DP-2": "crystal" },
+    standard: false,
+    monitorDrafts: {},
+    studioButtonPlaced: true,
+    preBlurBackground: "none",
+    presetsVersion: P.PRESETS_VERSION,
+    draftBaseHash: "",
+    monitorDraftBaseHashes: {},
+    _lastConfigJson: "",
+    settled: true,
+    configBlock: null,
+    findSkinById: id => P.builtinSkins().find(s => s.id === id) || null,
+    applyState() { applied++ },
+    syncIntegration() {}
+  })
+  vm.runInContext("var engine = this;\n" + method("stateJson") + "\n" + method("applyConfigBlock"), ctx)
+  const written = ctx.stateJson()
+  ctx._lastConfigJson = written
+  ctx.configBlock = JSON.parse(written)
+  ctx.applyConfigBlock()
+  assert.strictEqual(applied, 0, "echo of Barcraft's own stateJson must not trigger applyState/clearPasteUndo")
+  ctx.configBlock = { ...ctx.configBlock, skin: "frosted" }
+  ctx.applyConfigBlock()
+  assert.strictEqual(applied, 1, "external config change must still call applyState")
+})
+
+test("syncMenu stays quiet on unreadable file when disabled and syncUpdateHook surfaces write/remove failures", () => {
+  const fs = require("fs"), vm = require("vm"), crypto = require("crypto")
+  const text = fs.readFileSync(path.join(__dirname, "..", "BarcraftIntegrations.qml"), "utf8")
+  const method = name => text.match(new RegExp(`^  (function ${name}\\([^\\n]*\\) \\{[\\s\\S]*?^  \\})`, "m"))[1]
+  const md5 = s => crypto.createHash("md5").update(String(s), "utf8").digest("hex")
+  const notices = []
+  const ctx = vm.createContext({
+    OmarchyFiles: P,
+    Qt: { md5, callLater() {} },
+    console: { warn() {} },
+    isPrimary: true,
+    settled: true,
+    _menuSyncBusy: false,
+    _menuSyncAgain: false,
+    _hookSyncBusy: false,
+    _hookSyncAgain: false,
+    menuExtensionPath: "/tmp/menu.jsonc",
+    updateHookPath: "/tmp/barcraft-sync",
+    engine: { prefs: { omarchyMenu: false, updateCheck: true }, disableUpdateCheckPref() {} },
+    menuEntries: () => [["appearance.top-bar.barcraft", { label: "Barcraft" }]],
+    updateHookScript: () => P.updateHookScript("/p", "msg", md5),
+    legacyUpdateHookScripts: () => [],
+    notice: (key, arg, err) => notices.push({ key, arg, err }),
+    store: {
+      editSharedFile(_p, _change, done) { done(false) },
+      readTextFile(_p, done) { done("missing", "") },
+      writeFile(_p, _c, done) { done(false, 1) },
+      removeFileIfUnchanged(_p, _h, done) { done(false, 1) }
+    }
+  })
+  vm.runInContext("var integrations = this;\n" + method("syncMenu") + "\n" + method("syncUpdateHook"), ctx)
+
+  // Disabled omarchyMenu + unreadable file (e.g. symlink) must not emit status.menuConflict.
+  ctx.syncMenu()
+  assert.strictEqual(notices.length, 0)
+
+  // Enabled omarchyMenu + unreadable file must emit status.menuConflict.
+  ctx.engine.prefs.omarchyMenu = true
+  ctx.syncMenu()
+  assert.strictEqual(notices.length, 1)
+  assert.strictEqual(notices[0].key, "status.menuConflict")
+
+  // Disabled omarchyMenu + existing Barcraft block that fails to write must still warn.
+  ctx.engine.prefs.omarchyMenu = false
+  ctx.store.editSharedFile = (_p, change, done) => {
+    const cur = P.applyMenuBlock("{\n}\n", ctx.menuEntries())
+    change(cur)
+    done(false)
+  }
+  ctx.syncMenu()
+  assert.strictEqual(notices.length, 2)
+  assert.strictEqual(notices[1].key, "status.menuConflict")
+
+  // Hook write failure emits status.hookWriteFailed; remove failure emits status.hookRemoveFailed.
+  ctx.syncUpdateHook()
+  assert.strictEqual(notices.length, 3)
+  assert.strictEqual(notices[2].key, "status.hookWriteFailed")
+
+  ctx.engine.prefs.updateCheck = false
+  const pristine = ctx.updateHookScript()
+  ctx.store.readTextFile = (_p, done) => done("ok", pristine)
+  ctx.syncUpdateHook()
+  assert.strictEqual(notices.length, 4)
+  assert.strictEqual(notices[3].key, "status.hookRemoveFailed")
 })
 
 console.log("SkinParser: " + passed + " tests passed")
