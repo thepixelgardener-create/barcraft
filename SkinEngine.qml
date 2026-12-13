@@ -774,6 +774,12 @@ Item {
       runCommand(["omarchy-bar", "background", targetBg], function(code) {
         engine._blurRestorePending = false
         if (code === 0 && engine.preBlurBackground === targetBg) {
+          if (!engine.standard && engine.committedBlur) {
+            // A blur skin became active while the restore ran: keep
+            // preBlurBackground so leaving blur later still restores it.
+            engine.runCommand(["omarchy-bar", "background", "glassy"])
+            return
+          }
           engine.preBlurBackground = ""
           engine.persistDebounce.restart()
         }
@@ -1464,6 +1470,7 @@ Item {
       {
         studioButtonPlaced: st.studioButtonPlaced,
         preBlurBackground: st.preBlurBackground,
+        presetsVersion: st.presetsVersion,
         draftBaseHash: st.draftBaseHash,
         monitorDraftBaseHashes: st.monitorDraftBaseHashes
       }))

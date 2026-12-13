@@ -98,7 +98,9 @@ Item {
 
     Rectangle {
       anchors.fill: parent
-      radius: Math.min(surface.cornerRadius, height / 2)
+      radius: surface.meta
+        ? Math.min((surface.meta.radius === undefined ? 6 : surface.meta.radius) * height / 30, height / 2)
+        : Math.min(surface.cornerRadius, height / 2)
       color: surface.tint
     }
   }

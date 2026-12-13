@@ -25,7 +25,11 @@ Item {
       property var themePalette: []
       property var themeColors: ({})
       property string lastTarget: ""
+      property string lastKey: ""
+      property var lastValue: null
       function updateField(key, value, target) {
+        lastKey = key
+        lastValue = value
         lastTarget = target
         if (key === "themeTint") skinLook.themeTint = value
       }
@@ -184,6 +188,28 @@ Item {
       compare(rows.mode.value, "islands")
       compare(rows.mode.options.length, 3)
       verify(rows.radius.visible)
+      skinLook.art = "matrix"
+      skinLook.radiusAuto = true
+      skinLook.radius = 12
+      rows.radius.autoToggled()
+      compare(harness.engine.lastKey, "radius")
+      compare(harness.engine.lastValue, 2)
+      skinLook.radiusAuto = false
+      skinLook.art = "none"
+    }
+    function test_signatureTintFollowsSignatureCorners() {
+      strip.vertical = false
+      strip.art = "ethereal"
+      strip.cornerRadius = 0
+      strip.tint = "transparent"
+      tryCompare(strip, "ready", true)
+      var before = grabImage(strip)
+      strip.tint = "#80ff0000"
+      var after = grabImage(strip)
+      compare(after.pixel(0, 0), before.pixel(0, 0))
+      verify(after.pixel(210, 15).r > before.pixel(210, 15).r + 0.1)
+      strip.tint = "transparent"
+      strip.art = "none"
     }
     function test_visiblePaintTargetMatchesEditedField() {
       var rows = harness.rows

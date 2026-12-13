@@ -5,6 +5,16 @@ All notable changes to Barcraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.99.1] - 2026-12-13
+
+### Fixed
+
+- Include `presetsVersion` in `applyConfigBlock()`'s echo-suppression snapshot so Barcraft's own `shell.json` writes no longer re-run `applyState()`, preserving **Undo paste** snapshots, avoiding in-flight token invalidation, and eliminating redundant integration syncs.
+- Re-enable Hyprland Glassy blur and preserve `preBlurBackground` if a blur skin becomes active while a background restore is still in flight.
+- Avoid reporting an `omarchy-menu.jsonc` conflict on startup when **Show in Omarchy menu** is disabled and the file cannot be read (e.g. symlinked dotfiles), and surface write/remove failures for the optional post-update hook.
+- Match signature `themeTint` overlay corner rounding to the signature's own silhouette (preventing square tint corners on rounded signatures like Ethereal in Edge or Artwork-only modes), and clamp Matrix's corner radius to `2 px` when turning **Auto** off.
+- Treat crashed/signaled `freshReadProc` exits as errors (`status === 0 ? code : -1`) and guard `BarWidget`'s deferred `locateEngine` callback against destruction during fast reloads.
+
 ## [0.99.0] - 2026-12-12
 
 ### Added
