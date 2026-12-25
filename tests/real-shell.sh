@@ -84,8 +84,10 @@ if [[ ${1:-} != --inside ]]; then
     #
     # Omarchy's Qt theme is left out: where KDE's icon library is installed, the
     # shell looks up its icons there, and one start in four crashes in it
-    # (omacom/omarchy#16176).
-    env -u QT_QPA_PLATFORMTHEME "$checkout/test/headless" dbus-run-session -- bash "$self" --inside "$checkout" "$url" \
+    # (omacom/omarchy#16176). Without portals none crashes as the session ends,
+    # which the desktop would report. Omarchy's dev version starts its shell the
+    # same way.
+    env -u QT_QPA_PLATFORMTHEME QT_NO_XDG_DESKTOP_PORTAL=1 "$checkout/test/headless" dbus-run-session -- bash "$self" --inside "$checkout" "$url" \
       3>&1 >"$work/session.log" 2>&1 || { status=1; grep -a '^test/headless: ' "$work/session.log"; }
   done
   exit $status

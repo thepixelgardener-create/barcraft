@@ -217,7 +217,7 @@ All five were open on 2026-12-25.
 - [#21626](https://github.com/omacom/omarchy/pull/21626): battery history in the power panel under a replacement bar.
 - [#19592](https://github.com/omacom/omarchy/pull/19592): an updated plugin runs its new code without a shell restart. Barcraft's notification then never shows.
 
-Also open, and not about bars: where KDE's icon library is installed, the shell can crash as it starts, because two of its threads look up app icons at once ([#16176](https://github.com/omacom/omarchy/issues/16176), [quickshell#1606](https://github.com/quickshell-mirror/quickshell/issues/1606)). On the test computer 5 of 20 starts of plain Omarchy 4.6.3 died, and none without the icon themes' cache files or without `QT_QPA_PLATFORMTHEME`. Barcraft looks up no such icons.
+Also open, and not about bars: on 4.6.3 the shell can crash as it starts where KDE's icon library is installed, because two of its threads look up app icons at once ([#16176](https://github.com/omacom/omarchy/issues/16176), [quickshell#1606](https://github.com/quickshell-mirror/quickshell/issues/1606)). On the test computer 5 of 20 starts of plain Omarchy 4.6.3 died, and none without the icon themes' cache files or without `QT_QPA_PLATFORMTHEME`. Omarchy's dev version starts its shell without that variable, so the next release should end these crashes. Barcraft looks up no such icons.
 
 Not reported yet:
 
