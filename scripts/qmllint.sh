@@ -4,6 +4,10 @@
 # `qs.Commons` and `qs.Ui` too; in standalone CI (no Quickshell/Omarchy),
 # filters only missing-Quickshell/qs import noise while still failing on syntax,
 # anchor, unused-import, comma, and expression warnings.
+#
+# On top of that baseline it looks for members that don't exist, such as an id
+# read as if it were a property of another item. Members of plain QtObjects and
+# Items are left out: Omarchy's style tokens and widgets are only known by those.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -39,7 +43,7 @@ fi
 
 json_out="$tmp/qmllint.json"
 err_out="$tmp/qmllint.err"
-"$qmllint_bin" --json "$json_out" "${import_args[@]}" "${qml_files[@]}" 2>"$err_out" || true
+"$qmllint_bin" --json "$json_out" --missing-property warning "${import_args[@]}" "${qml_files[@]}" 2>"$err_out" || true
 
 if [[ ! -s "$json_out" ]]; then
   echo "qmllint failed to produce JSON report: $(cat "$err_out")" >&2
@@ -47,12 +51,14 @@ if [[ ! -s "$json_out" ]]; then
 fi
 
 python3 - "$PWD" "$json_out" "$has_shell" "${qml_files[@]}" <<'PY'
-import json, os, sys
+import json, os, re, sys
 
 root = os.path.realpath(sys.argv[1])
 data = json.load(open(sys.argv[2]))
 has_shell = sys.argv[3] == "1"
 expected = {os.path.relpath(os.path.realpath(p), root) for p in sys.argv[4:]}
+# Qt 6.10 names them by their base type.
+own_types = {os.path.splitext(rel)[0] for rel in expected} | {"Item"}
 
 issues = []
 reported = set()
@@ -62,6 +68,12 @@ for entry in data.get("files", []):
     for w in entry.get("warnings", []):
         wid = w.get("id", "")
         msg = w.get("message", "")
+        if wid == "missing-property":
+            owner = re.search(r'on type "?([^"]*)', msg)
+            owner = owner.group(1).strip() if owner else ""
+            # Without the shell modules, only Barcraft's own types are known.
+            if owner in ("QObject", "QQuickItem") or (not has_shell and owner not in own_types):
+                continue
         if not has_shell and wid in ("import", "unresolved-type", "unused-imports", "required",
                                       "type-instantiated-recursively", "inheritance-cycle"):
             # Without Quickshell / Omarchy shell modules installed, qmllint

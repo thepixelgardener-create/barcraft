@@ -781,7 +781,7 @@ Item {
             return
           }
           engine.preBlurBackground = ""
-          engine.persistDebounce.restart()
+          persistDebounce.restart()
         }
       })
     }

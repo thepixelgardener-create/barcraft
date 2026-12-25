@@ -1409,6 +1409,7 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
   assert.ok(mBg && mSync, "currentOmarchyBackground and syncBlur must exist in SkinEngine.qml")
 
   const calls = []
+  let saves = 0
   let nextExitCode = 0
   const ctx = vm.createContext({
     isPrimary: true,
@@ -1419,13 +1420,15 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
     barConfig: { background: "none" },
     preBlurBackground: "",
     _blurRestorePending: false,
-    persistDebounce: { restart() {} },
+    persistDebounce: { restart() { saves++ } },
     runCommand(argv, onDone) {
       calls.push(Array.from(argv))
       if (typeof onDone === "function") onDone(nextExitCode)
     }
   })
-  vm.runInContext("var engine = this;\n" + mBg[1] + "\n" + mSync[1], ctx)
+  // As in QML, an id is in scope by its name but is no member of the engine.
+  vm.runInContext("var engine = new Proxy(this, { get: (item, name) => name === 'persistDebounce' ? undefined : item[name] });\n"
+    + mBg[1] + "\n" + mSync[1], ctx)
 
   // 1. Floating on default Omarchy 4.6 Clear Bar: leaves background untouched.
   ctx.syncBlur()
@@ -1439,10 +1442,13 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
   ctx.barConfig = { background: "glassy" }
   ctx.barGlassy = true
 
-  // 3. Switch back to Floating: restores "none" instead of clobbering to "opaque".
+  // 3. Switch back to Floating: restores "none" instead of clobbering to "opaque",
+  // and saves that it did, or the next start would undo a Glassy picked since.
   ctx.committedBlur = false
+  saves = 0
   ctx.syncBlur()
   assert.strictEqual(ctx.preBlurBackground, "")
+  assert.strictEqual(saves, 1)
   assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "none"])
   ctx.barConfig = { background: "none" }
   ctx.barGlassy = false
