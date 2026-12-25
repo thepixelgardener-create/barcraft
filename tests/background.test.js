@@ -11,12 +11,13 @@ const vm = require("node:vm")
 const { spawnSync } = require("node:child_process")
 const { isDeepStrictEqual } = require("node:util")
 const { test } = require("node:test")
+const H = require("../SkinHistory.js")
 const O = require("../OmarchyFiles.js")
 const P = require("../SkinParser.js")
 const qmlTypes = require("./qml-types.js")
 
 const engineQml = fs.readFileSync(path.join(__dirname, "..", "SkinEngine.qml"), "utf8")
-const METHODS = ["currentOmarchyBackground", "_wantsGlassy", "syncBlur", "_changeBackground", "_askForBackground",
+const METHODS = ["currentOmarchyBackground", "_wantsGlassy", "_ownGlassy", "_setOwnGlassy", "syncBlur", "_changeBackground", "_askForBackground",
   "_checkBackground", "_backgroundDone", "stateJson", "persistState", "applyState", "applyConfigBlock"]
 const skins = P.builtinSkins()
 const isBlurred = id => skins.find(skin => skin.id === id).blur
@@ -28,14 +29,14 @@ const sorted = value => !value || typeof value !== "object" ? value : Array.isAr
 // Barcraft's engine with the functions from SkinEngine.qml and `world` around it.
 function createEngine(world) {
   const context = vm.createContext(Object.defineProperties({
-    SkinParser: P, OmarchyFiles: O, console, Qt: { callLater() {} },
+    SkinParser: P, SkinHistory: H, OmarchyFiles: O, console, Qt: { callLater() {} },
     isPrimary: true, settled: true, stateLoaded: true,
     userShellJsonPath: "/shell.json",
     activeSkinId: "floating", followTheme: false, standard: false, studioButtonPlaced: true,
     preBlurBackground: "", presetsVersion: P.PRESETS_VERSION, prefs: P.normalizePrefs({}),
     hasCustomDraft: false, customSkin: null, draftBaseHash: "",
     monitorSkins: {}, monitorDrafts: {}, monitorDraftBaseHashes: {},
-    revision: 0, _tokenEpoch: 0,
+    revision: 0, _tokenEpoch: 0, _undoLooks: [], _look: () => ({ targets: {} }),
     _backgroundPending: "", _backgroundBefore: "", _backgroundChecks: 0, _lastConfigJson: "", _savedJson: "",
     findSkinById: id => skins.find(skin => skin.id === id) || null
   }, Object.assign({
@@ -62,7 +63,17 @@ function createEngine(world) {
 function answering() {
   const world = {
     config: { bar: { background: "none", barcraft: { skin: "floating" } } },
-    code: 0, calls: [], saves: 0, wait: false, answer: null,
+    code: 0, calls: [], saves: 0, wait: false, answer: null, written() {},
+    // The Studio's switch for a Glassy the user picked, and undo.
+    own(on) { world.engine._setOwnGlassy(on); world.engine.persistState(); world.engine.syncBlur() },
+    // What a bar that starts now makes of shell.json.
+    restarted() {
+      const next = answering()
+      next.config = copy(world.config)
+      next.engine.applyConfigBlock()
+      next.engine.syncBlur()
+      return next.state()
+    },
     pick(id) { world.engine.activeSkinId = id; world.engine.persistState(); world.engine.syncBlur() },
     // shell.json edited by something else.
     edit(changes) { world.config = { bar: Object.assign({}, world.config.bar, changes) }; world.engine.applyConfigBlock() },
@@ -80,10 +91,11 @@ function answering() {
       // It waits for a save only when shell.json is going to hold exactly that,
       // and the background to return to is part of it.
       if (saved) assert.deepEqual(JSON.parse(saved), world.config.bar.barcraft)
-      if (background === "glassy") assert.equal(world.config.bar.barcraft.preBlurBackground, world.config.bar.background)
+      if (background === "glassy" && !world.engine._glassyBack) assert.equal(world.config.bar.barcraft.preBlurBackground, world.config.bar.background)
       world.calls.push(background)
       world.answer = () => {
         if (world.code === 0) world.config = { bar: Object.assign({}, world.config.bar, { background }) }
+        world.written()
         done(world.code)
       }
       if (!world.wait) world.answer()
@@ -165,6 +177,54 @@ test("a change that keeps failing is given up after three tries, forgets nothing
   world.code = 1
   for (let tries = 0; tries < 3; tries++) world.answer()
   assert.deepEqual(world.state(), ["none", "", ""])
+})
+
+test("a Glassy that undo brings back is the user's, whatever goes wrong on the way", () => {
+  for (const worn of ["capsule", "frosted"]) {
+    const world = answering()
+    const fail = () => { world.code = 1; for (let tries = 0; tries < 3; tries++) world.answer(); world.code = 0 }
+    world.pick(worn)
+    world.edit({ background: "glassy", barcraft: { skin: worn } })
+    assert.deepEqual(world.state(), ["glassy", "", ""])
+    world.wait = true
+
+    // Undone before Omarchy is through, which then can't turn it off.
+    world.engine.activeSkinId = "capsule"
+    world.own(false)
+    world.engine.activeSkinId = worn
+    world.own(true)
+    fail()
+    assert.deepEqual(world.state(), ["glassy", "", ""])
+
+    // It is the user's as soon as Omarchy has turned it on, also for a bar that
+    // starts just then.
+    world.engine.activeSkinId = "capsule"
+    world.own(false)
+    world.answer()
+    assert.deepEqual(world.state(), ["none", "", ""])
+    world.engine.activeSkinId = worn
+    world.own(true)
+    world.written = () => assert.deepEqual(world.restarted(), ["glassy", "", ""])
+    world.answer()
+    world.written = () => {}
+    assert.deepEqual(world.state(), ["glassy", "", ""])
+    world.pick("floating")
+    assert.deepEqual([world.state(), world.engine._undoLooks.length], [["glassy", "", ""], 0])
+
+    // Then the user turns it off in Omarchy, and it stays off.
+    world.edit({ background: "none" })
+    world.pick("capsule")
+    assert.deepEqual(world.state(), ["none", "", ""])
+    world.edit({ background: "glassy" })
+
+    // It can't be turned on: undo keeps the step.
+    world.own(false)
+    world.answer()
+    world.own(true)
+    fail()
+    assert.deepEqual([world.state(), world.engine._ownGlassy()], [["none", "", ""], false])
+    assert.deepEqual(Array.from(world.engine._undoLooks, look => look.glassy), [true])
+  }
 })
 
 test("nothing changes before the settings are loaded, or from an engine that isn't the bar's", () => {

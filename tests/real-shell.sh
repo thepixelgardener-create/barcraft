@@ -300,6 +300,16 @@ studio_works() {
   barcraft setSkin floating
 }
 
+# The user's own Glassy, which Studio's Glass blur turns off.
+brings_glassy_back() {
+  barcraft studio effects
+  sleep 1
+  press 25xDown Up Return   # over Bezel, the last one
+  within 5 rests_at "$plain" &&
+    [[ $(barcraft undo) == Floating ]] && within 5 rests_at "floating floating glassy - on" || { echo "#   $(look)"; return 1; }
+  press Escape
+}
+
 reports_healthy() {
   local report
   report=$(barcraft doctor)
@@ -409,6 +419,7 @@ stop
 start
 sleep 3
 check "a Glassy the user picks stays through a restart" background glassy
+check "goes off with Glass blur in Studio, and comes back with undo" brings_glassy_back
 run omarchy-bar background none
 sleep 1
 # In a running shell a new bar answers before it has read its settings.

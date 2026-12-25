@@ -96,16 +96,19 @@ function createEngine(saved = {}) {
     while (later.length) later.shift()()
     return result
   }
-  // Omarchy's background, which its command changes at once, or on `answer`.
+  // Omarchy's background, which its command changes at once, or on `answer`,
+  // unless it is one of the next `failures`.
   world.withBackground = background => {
+    world.failures = 0
     engine.barConfig = { background }
     engine.syncBlur = syncBlur
     engine.backgroundTimer = { restart() { engine._checkBackground() } }
     engine.runCommand = (argv, done) => {
       world.answer = () => {
         world.answer = null
-        engine.barConfig = { background: argv[argv.length - 1] }
-        done(0)
+        const failed = world.failures-- > 0
+        if (!failed) engine.barConfig = { background: argv[argv.length - 1] }
+        done(failed ? 1 : 0)
         while (later.length) later.shift()()
       }
       if (!world.slow) world.answer()
@@ -129,7 +132,7 @@ const themeSkin = P.normalizeSkin({ id: "theme-skin", name: "From the theme", he
 const paste = '[bar-skin]\nname = "Pasted"\nheight = 44\n'
 
 test("a Glassy the user picked comes back when Glass blur turned it off", () => {
-  const world = createEngine()
+  const world = createEngine({ mine: 30 })
   const { engine } = world
   const now = () => [engine.barConfig.background, engine.preBlurBackground, engine.committedSkin.blur, engine.committedSkin.height]
   world.withBackground("glassy")
@@ -167,6 +170,20 @@ test("a Glassy the user picked comes back when Glass blur turned it off", () => 
   assert.deepEqual(now().slice(0, 3), ["none", "", false])
   world.slow = false
 
+  // When Omarchy can't turn it on, undo can try again.
+  world.failures = 3
+  world.undo()
+  assert.deepEqual(now().slice(0, 3), ["none", "", false])
+  world.undo()
+  assert.deepEqual(now().slice(0, 3), ["glassy", "", false])
+
+  // The skin's file has another name since.
+  world.act(e => e.selectSkin("mine"))
+  world.act(e => e.setBlur(false, ""))
+  world.act(e => e.renameUserSkin("mine", "Yours"))
+  world.undo()
+  assert.deepEqual([engine.activeSkinId, ...now()], ["yours", "glassy", "", false, 30])
+
   // A background the user changes in Omarchy is no step of Barcraft's.
   world.act(e => e.updateField("height", 50))
   engine.barConfig = { background: "opaque" }
@@ -179,18 +196,19 @@ test("a dragged slider or color is one step, and every click is its own", () => 
   const { engine } = world
   for (const height of [30, 31, 32]) world.act(e => e.updateField("height", height), 100)
   for (const color of ["#111111", "#222222"]) world.act(e => e.updateField("customAccent", color), 100)
+  for (const color of ["#333333", "#444444"]) world.act(e => e.updateField("gradientTo", color), 100)
   for (let i = 0; i < 2; i++) world.act(e => e.toggleAutoHide(), 100)
   for (const on of [true, false]) world.act(e => e.updateField("shadow", on), 100)
   for (const mode of ["edge", "islands"]) world.act(e => e.updateField("mode", mode), 100)
-  const now = () => { const skin = engine.committedSkin; return [skin.height, skin.customAccent, skin.visibility, skin.shadow, skin.mode] }
+  const now = () => { const skin = engine.committedSkin; return [skin.height, skin.customAccent + skin.gradientTo, skin.visibility, skin.shadow, skin.mode] }
   const seen = []
   while (world.undo()) seen.push(now())
-  const color = "#222222"
+  const color = "#222222#444444"
   assert.deepEqual(seen, [
     [32, color, "always", false, "edge"], [32, color, "always", false, "floating"],
     [32, color, "always", true, "floating"], [32, color, "always", false, "floating"],
     [32, color, "autohide", false, "floating"], [32, color, "always", false, "floating"],
-    [32, "", "always", false, "floating"], ["auto", "", "always", false, "floating"]
+    [32, "#222222", "always", false, "floating"], [32, "", "always", false, "floating"], ["auto", "", "always", false, "floating"]
   ])
 })
 

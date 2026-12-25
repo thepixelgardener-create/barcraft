@@ -183,6 +183,7 @@ Written 2026-12-25.
 - Saving over a skin file that changed just then lost the typed name.
 - Redo said "Back to", and undo on several displays named the main skin.
 - A few texts in the README, the changelog and the German Studio.
+- Astra then checked these fixes and found two rare gaps in the undo of Glassy: when Omarchy's command fails three times, and when the shell restarts just as Glassy comes back. Barcraft could then take the user's Glassy for its own and turn it off later, or lose the undo step.
 
 **Tests**
 - Each bug has a test that fails without its fix. The model of `shell.json` now sorts keys as Omarchy does, and every switch in Studio has to flip when it is used.

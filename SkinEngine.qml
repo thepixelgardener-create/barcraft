@@ -865,34 +865,25 @@ Item {
   }
 
   // A blurred skin turns on Omarchy's Glassy. Once no screen wears one, the
-  // background from before returns.
-  function _wantsGlassy() { return !standard && committedBlur }
-
-  // Glassy is the user's own when there is no background from before.
-  // `_glassyBack` is one that undo is still bringing back.
+  // background from before returns. With none from before, Glassy is the user's
+  // own. `_glassyBack` is on while undo brings that one back.
   property bool _glassyBack: false
+  function _wantsGlassy() { return _glassyBack || (!standard && committedBlur) }
   function _ownGlassy() { return _glassyBack || (!preBlurBackground && currentOmarchyBackground() === "glassy") }
 
   function _setOwnGlassy(on) {
     if (on === _ownGlassy()) return
     _glassyBack = on
-    if (!on && !preBlurBackground) preBlurBackground = "none"
+    preBlurBackground = on ? "" : "none"
     Qt.callLater(engine.syncBlur)
   }
 
   function syncBlur() {
     if (!isPrimary || !settled || _backgroundPending) return
     var current = currentOmarchyBackground()
-    if (_glassyBack) {
-      if (current !== "glassy") {
-        _changeBackground("glassy")
-        return
-      }
-      _glassyBack = false
-      preBlurBackground = ""
-      persistState()
-    } else if (_wantsGlassy()) {
+    if (_wantsGlassy()) {
       if (current !== "glassy") _changeBackground("glassy")
+      else _glassyBack = false
     } else if (current === "glassy") {
       if (preBlurBackground) _changeBackground(preBlurBackground)
     } else if (preBlurBackground) {
@@ -929,11 +920,16 @@ Item {
 
   function _backgroundDone() {
     var asked = _backgroundPending
+    var worked = currentOmarchyBackground() === asked
     _backgroundPending = ""
-    if (asked === "glassy" && currentOmarchyBackground() !== asked) _glassyBack = false
+    if (_glassyBack && asked === "glassy" && !worked) {
+      _glassyBack = false
+      // Undo can try again.
+      _undoLooks = SkinHistory.push(_undoLooks, Object.assign(_look(), { glassy: true }))
+    }
     // Another skin may have been picked meanwhile. A change that failed is
     // tried again with the next one, not by itself.
-    if (currentOmarchyBackground() === asked || _wantsGlassy() !== (asked === "glassy")) syncBlur()
+    if (worked || _wantsGlassy() !== (asked === "glassy")) syncBlur()
     persistState()
   }
 
@@ -1438,8 +1434,9 @@ Item {
     }
     if (!isPrimary || !shellApi || typeof shellApi.mutateShellConfig !== "function") return false
     if (_backgroundPending) return false
-    // A blurred skin is never saved without the background to return to.
-    if (settled && _wantsGlassy() && currentOmarchyBackground() !== "glassy") preBlurBackground = currentOmarchyBackground()
+    // A blurred skin is never saved without the background to return to, and
+    // the user's own Glassy never with one.
+    if (settled && !_glassyBack && _wantsGlassy() && currentOmarchyBackground() !== "glassy") preBlurBackground = currentOmarchyBackground()
     var json = stateJson()
     if (json === _lastConfigJson) return true
     var ok = shellApi.mutateShellConfig(function(config) {
