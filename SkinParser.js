@@ -23,8 +23,8 @@ var TEXTURE_ART_META = dict({
     description: "A black hole with a glowing amber disk on a deep black strip"
   },
   "retro-82": {
-    name: "Retro 82", ink: "#f2ede4", cap: 75, left: 8, right: 8, mirrorEnd: true,
-    description: "Charcoal with a softly beveled graphite frame"
+    name: "Retro 82", ink: "#f2ede4", cap: 45, left: 31, right: 31, startMark: "reel", endMark: "reel",
+    description: "A navy cassette with its tape running between two reels"
   },
   "hackerman": {
     name: "Hackerman", ink: "#e4fbff", cap: 68, left: 32, right: 18, startMark: "prompt", radius: 0,

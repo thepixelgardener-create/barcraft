@@ -112,22 +112,6 @@ Item {
       compare(strip.texture.toString(), "")
       compare(strip.ready, false)
     }
-    function test_retroGraphiteEnds() {
-      strip.art = "retro-82"
-      tryCompare(strip, "ready", true)
-      compare(strip.meta.left, strip.meta.right)
-      for (var vertical of [false, true]) {
-        strip.vertical = vertical
-        var image = grabImage(strip)
-        for (var u = 2; u < 18; u++) {
-          for (var v = 3; v < 27; v++) {
-            var c = vertical ? image.pixel(29 - v, u) : image.pixel(u, v)
-            verify(Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b) < 0.1)
-          }
-        }
-      }
-      strip.art = "none"
-    }
     function test_signatureInkOnRenderedStrip() {
       function linear(channel) {
         return channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4)

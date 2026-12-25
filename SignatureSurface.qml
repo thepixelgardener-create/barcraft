@@ -30,9 +30,7 @@ Item {
       width: strip.capPx
       height: strip.height
       source: surface.texture
-      // Retro 82 uses the plain graphite cap at both ends.
-      mirror: !!surface.meta && !!surface.meta.mirrorEnd
-      sourceClipRect: mirror ? end.sourceClipRect : Qt.rect(0, 0, surface.cap, Skins.TEXTURE_HEIGHT)
+      sourceClipRect: Qt.rect(0, 0, surface.cap, Skins.TEXTURE_HEIGHT)
       mipmap: true
     }
     Image {

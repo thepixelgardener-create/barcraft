@@ -76,7 +76,7 @@ Written 2026-12-25.
 - It needs a desktop with Omarchy's packages, so it runs by hand and not in CI.
 
 **Tests**
-- 28 of 28 checks pass on both. The released 0.99.1 fails 12 or 13 of them, for the problems in this plan.
+- All checks pass on both. The released 0.99.1 fails 12 or 13 of them, for the problems in this plan.
 
 ### 7. Skins picked quickly (done on `dev`, 2026-12-25)
 
@@ -109,7 +109,20 @@ Written 2026-12-25.
 - `tests/undo.test.js` runs the engine's real functions, with 300 random rounds of changes, saves, renames and deletions on the main skin and two displays. 42 deliberate breaks are all noticed.
 - In the real shell, on both channels: with real key presses in Studio, and undo of a blurred skin takes Omarchy's background along.
 
-### 10. Release text (small)
+### 10. Retro 82 gets a design (done on `dev`, 2026-12-25)
+
+**Why.** It drew as a plain charcoal strip, the only signature that didn't show what it is named after.
+
+**Do**
+- A navy cassette with its tape running between two reels, in the colors of Omarchy's Retro 82 theme. No rainbow stripes.
+- The name, layout and icon color stay, so skins saved from it keep working and wear the new design.
+- Gallery tiles draw the frame of every signature along its whole length, and leave room for the scrollbar.
+- New Studio pictures for the README, at twice the size.
+
+**Tests**
+- In the real shell: on all four edges, in islands, with theme tint and as a tile.
+
+### 11. Release text (small)
 
 - `preview.webp` still says "9 built-in skins". There are 27.
 - Shorten the description in `manifest.json`.
@@ -117,7 +130,7 @@ Written 2026-12-25.
 - `docs/reference.md`: `omarchy bar defaults` resets the settings, not `omarchy bar reset`.
 - German: "Aussehen" instead of "Darstellung" in the menu hint, "Motiv mit Theme einfärben" instead of "Kunst im Theme einfärben", and check the three uses of "geteilt".
 
-### 11. Release
+### 12. Release
 
 - `CHANGELOG.md` and `manifest.json` say 0.99.5. The animated marketplace preview is already on `dev` and ships with it.
 - These all pass:
@@ -135,10 +148,6 @@ Written 2026-12-25.
 - The release check from 0.99.5 passes again.
 
 ---
-
-## If there's time
-
-- Retro 82 draws as a plain grey strip. Give it a design of its own.
 
 ## After 1.0
 
