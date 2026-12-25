@@ -18,8 +18,6 @@ Item {
   property var barConfig: null
   property var manifest: null
   property string omarchyPath: "/usr/share/omarchy"
-  property bool glassy: false
-  property bool transparent: false
   property bool vertical: false
   // Callback: (pluginId) => panel widget item or null.
   property var findPanelWidgetFn: null
@@ -176,8 +174,6 @@ Item {
 
   SkinEngine {
     id: skin
-    barGlassy: host.glassy
-    barTransparent: host.transparent
     shellApi: host.shell
     barConfig: host.barConfig
     manifest: host.manifest

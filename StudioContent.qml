@@ -68,7 +68,7 @@ Column {
       return root.engine.skinForScreen(root.screenTarget)
     }
     paletteMap: root.engine ? root.engine.themeColors : ({})
-    barGlassy: root.engine ? root.engine.barGlassy : false
+    barGlassy: !!root.engine && root.engine.ownBackground === "glassy"
     standard: root.engine ? root.engine.standardFor(root.screenTarget) : false
     vertical: root.engine ? root.engine.vertical : false
   }

@@ -60,9 +60,6 @@ Item {
   property var manifest: null
   property bool vertical: false
   property var ensureStudioButtonFn: null
-  // Told by the bar: Omarchy's own background setting (omarchy-bar background).
-  property bool barGlassy: false
-  property bool barTransparent: false
 
   property string activeSkinId: "floating"
   property bool followTheme: true
@@ -75,6 +72,9 @@ Item {
   // Omarchy standard restores Omarchy 4.6's default Clear Bar instead of
   // clobbering it to opaque.
   property string preBlurBackground: ""
+  // Omarchy's background as the user picked it, also while a blurred skin has
+  // Glassy turned on.
+  readonly property string ownBackground: preBlurBackground || currentOmarchyBackground()
   // The background asked of Omarchy, or "". Omarchy and the shell each write all
   // of shell.json, so nothing is saved until the shell has read the answer: a
   // save in between would put the old background back.
@@ -265,14 +265,14 @@ Item {
     id: mainLook
     skin: engine.activeSkin
     paletteMap: engine.themeColors
-    barGlassy: engine.barGlassy
+    barGlassy: engine.ownBackground === "glassy"
     standard: engine.standardActive
     vertical: engine.vertical
   }
   readonly property var look: mainLook
   readonly property color effectiveForeground: mainLook.effectiveForeground
-  // What the Studio's blur switch shows: whether Hyprland blurs the bar now.
-  readonly property bool blurActive: barGlassy
+  // Whether Hyprland blurs the bars now.
+  readonly property bool blurActive: currentOmarchyBackground() === "glassy"
 
   function resolveColorRef(ref) {
     return mainLook.resolveRef(ref)
@@ -803,14 +803,15 @@ Item {
 
   // Blur is Omarchy's Glassy bar: omarchy-bar installs the Hyprland layer
   // rule globally. Enabling blur marks the active target; disabling clears
-  // blur on every committed skin currently requesting it.
+  // blur on every committed skin currently requesting it, and turns off a
+  // Glassy the user picked in Omarchy.
   function setBlur(enabled, screenName) {
     var want = !!enabled
     var target = normalizeTarget(screenName)
     if (want) {
       var blurTarget = (target !== "" && hasMonitorSkin(target)) ? target : ""
       var cur = committedSkinFor(blurTarget)
-      if (!cur || !cur.blur) updateField("blur", true, blurTarget)
+      if (!cur || !cur.blur || standard) updateField("blur", true, blurTarget)
     } else {
       if (committedSkin && committedSkin.blur) updateField("blur", false, "")
       var seen = {}
@@ -820,6 +821,7 @@ Item {
         var ms = committedSkinFor(s)
         if (ms && ms.blur) updateField("blur", false, s)
       }
+      if (!preBlurBackground && currentOmarchyBackground() === "glassy") preBlurBackground = "none"
     }
     Qt.callLater(engine.syncBlur)
   }
@@ -843,16 +845,10 @@ Item {
   onCommittedBlurChanged: if (isPrimary && settled) Qt.callLater(engine.syncBlur)
 
   function currentOmarchyBackground() {
-    var cfg = barConfig && typeof barConfig === "object" ? barConfig : null
-    if (cfg) {
-      var bg = String(cfg.background || "")
-      if (bg === "none" || bg === "glassy" || bg === "opaque") return bg
-      if (cfg.transparent === false) return "opaque"
-      if (cfg.transparent === true) return "none"
-    }
-    if (barGlassy) return "glassy"
-    if (barTransparent) return "none"
-    return "none"
+    var cfg = barConfig && typeof barConfig === "object" ? barConfig : {}
+    var bg = String(cfg.background || "")
+    if (bg === "none" || bg === "glassy" || bg === "opaque") return bg
+    return cfg.transparent === false ? "opaque" : "none"
   }
 
   // A blurred skin turns on Omarchy's Glassy. Once no screen wears one, the

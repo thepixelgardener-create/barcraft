@@ -62,7 +62,7 @@ snapshot() {
 }
 
 if [[ ${1:-} != --inside ]]; then
-  for command in dbus-run-session git Hyprland jq node quickshell wl-copy wtype; do
+  for command in dbus-run-session git grim Hyprland jq magick node quickshell wl-copy wtype; do
     command -v "$command" >/dev/null || { echo "real-shell.sh needs $command" >&2; exit 2; }
   done
   work=$(mktemp -d)
@@ -81,7 +81,11 @@ if [[ ${1:-} != --inside ]]; then
     echo "# Omarchy $target ($(git -C "$checkout" log -1 --format='%h, %cs' 2>/dev/null))"
     # The test reports on 3. The session bus and the portals it starts write to
     # the usual two, which only matters if the test never got going.
-    "$checkout/test/headless" dbus-run-session -- bash "$self" --inside "$checkout" "$url" \
+    #
+    # Omarchy's Qt theme is left out: where KDE's icon library is installed, the
+    # shell looks up its icons there, and one start in four crashes in it
+    # (omacom/omarchy#16176).
+    env -u QT_QPA_PLATFORMTHEME "$checkout/test/headless" dbus-run-session -- bash "$self" --inside "$checkout" "$url" \
       3>&1 >"$work/session.log" 2>&1 || { status=1; grep -a '^test/headless: ' "$work/session.log"; }
   done
   exit $status
@@ -222,6 +226,10 @@ rests_at() { [[ $(look) == "$1" ]] && sleep 0.6 && [[ $(look) == "$1" ]]; }
 plain="floating floating none - off"
 blurred="frosted frosted glassy none on"
 
+# The bar's color between the workspaces and the clock, where no widget is.
+bar_color() { echo $(grim -g "320,22 1x1" -t ppm - | tail -c 3 | od -An -tu1); }
+bar_is() { [[ $(bar_color) == "$1" ]]; }
+
 keeps_up_with_quick_picks() {
   local gap
   for gap in 0 0.05 0.1 0.2; do
@@ -319,6 +327,12 @@ printf '// mine\n{\n  "tools.mine": { "label": "Mine", "action": "true" },\n}\n'
 cp "$toml" "$keep/shell.toml"
 cp "$menu" "$keep/menu.jsonc"
 
+# A plain dark blue wallpaper, which a bar that isn't solid lets through.
+wallpaper=$SCRATCH_HOME/.local/state/omarchy/current/background
+mkdir -p "${wallpaper%/*}"
+magick -size 1920x1080 "xc:#000060" "$keep/blue.png"
+ln -s "$keep/blue.png" "$wallpaper"
+
 start
 stock=$(settled_widgets)
 check "Omarchy's own bar shows its widgets ($(wc -l <<<"$stock"))" test -n "$stock"
@@ -363,10 +377,17 @@ check "takes over from another replacement bar after a start" within 8 shows 1 1
 run omarchy-plugin-remove --yes "$other"
 
 background() { [[ $(jq -r '.bar.background // "none"' "$config") == "$1" ]]; }
+barcraft setSkin floating
+within 5 rests_at "$plain"
+solid=$(bar_color)
 barcraft setSkin frosted
 check "a blurred skin turns on Omarchy's Glassy" within 6 background glassy
 barcraft setSkin floating
 check "a plain one turns it off again" within 6 background none
+check "and is as solid as before ($solid)" within 3 bar_is "$solid"
+barcraft setSkin standard
+check "Omarchy standard is as clear as Omarchy's own bar" within 5 bar_is "0 0 96"
+barcraft setSkin floating
 sleep 2
 run omarchy-bar background glassy
 sleep 2

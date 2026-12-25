@@ -1262,6 +1262,7 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
     Quickshell: { screens: [{ name: "eDP-1" }, { name: "HDMI-A-1" }] },
     userSkins: [],
     builtinSkins: P.builtinSkins(),
+    barConfig: null,
     revision: 0,
     standard: false,
     followTheme: false,
@@ -1300,7 +1301,7 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
     "findSkinById", "monitorSkinFor", "monitorDraftFor", "hasMonitorSkin", "hasDraftFor",
     "committedSkinFor", "targetBaseId", "clearPreview",
     "updateField", "selectForScreen", "clearAllMonitorSkins",
-    "_connectedScreenNames", "anyActiveSkinWantsBlur", "setBlur"
+    "_connectedScreenNames", "anyActiveSkinWantsBlur", "currentOmarchyBackground", "setBlur"
   ]
   vm.runInContext("var engine = this;\n" + fns.map(method).join("\n"), ctx)
 

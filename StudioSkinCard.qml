@@ -89,8 +89,8 @@ Item {
       height: Style.space(22)
       skin: card.skinData
       standard: card.standardTile
-      barTransparent: !!(card.studio && card.studio.engine && card.studio.engine.barTransparent)
-      barGlassy: !!(card.studio && card.studio.engine && card.studio.engine.barGlassy)
+      barTransparent: !!(card.studio && card.studio.engine) && card.studio.engine.ownBackground === "none"
+      barGlassy: !!(card.studio && card.studio.engine) && card.studio.engine.ownBackground === "glassy"
       paletteMap: card.studio ? card.studio.palette : ({})
     }
 

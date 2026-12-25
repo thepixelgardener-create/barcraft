@@ -806,8 +806,6 @@ Item {
     barConfig: root.barConfig
     manifest: root.manifest
     omarchyPath: root.omarchyPath
-    glassy: root.glassy
-    transparent: root.transparent
     vertical: root.vertical
     findPanelWidgetFn: function(id) { return root.findPanelWidget(id) }
     widgetHosts: root.widgetHosts
@@ -1607,18 +1605,23 @@ Item {
   // mist surfaces or run omarchy-bar-text-color behind active Barcraft skins.
   readonly property bool standardClearActive: requestedTransparent && skin.standard
   onStandardClearActiveChanged: {
-    if (standardClearActive) scheduleTransparentForegroundRefresh()
-    else {
+    if (!standardClearActive) {
       barMist = false
       useTransparentForeground = false
       transparentForegroundTimer.stop()
       widgetSpansTimer.stop()
     }
+    scheduleTransparentForegroundRefresh()
   }
 
   function scheduleTransparentForegroundRefresh() {
     if (!standardClearActive) {
       transparentForeground = themeForeground
+      // Under a skin there is no color to wait for: the bar goes clear at once.
+      if (requestedTransparent && !skin.standard) {
+        glassy = false
+        transparent = true
+      }
       return
     }
     transparentForegroundTimer.restart()
@@ -1942,6 +1945,7 @@ Item {
         required property var modelData
 
         screen: modelData
+        screenStandard: root.barcraft.standardFor(modelData.name)
       }
     }
   }
@@ -2013,7 +2017,8 @@ Item {
     id: mistWindow
 
     readonly property int depth: root.mistDepthFor(screen)
-    readonly property bool screenStandard: root.barcraft.standardFor(screen ? screen.name : "")
+    // Handed in: `screen` changes as the window shows, which this decides.
+    property bool screenStandard: false
 
     visible: root.requestedTransparent && screenStandard && !root.barHidden
     color: "transparent"
@@ -2066,7 +2071,7 @@ Item {
       id: pskin
       skin: root.barcraft.skinForScreen(barWindow.screen ? barWindow.screen.name : "")
       paletteMap: root.barcraft.themeColors
-      barGlassy: root.glassy
+      barGlassy: pskin.standard ? root.glassy : root.barcraft.ownBackground === "glassy"
       standard: root.barcraft.standardFor(barWindow.screen ? barWindow.screen.name : "")
       vertical: root.vertical
       position: root.position

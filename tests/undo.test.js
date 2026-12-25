@@ -29,7 +29,7 @@ function createEngine(saved = {}) {
     SkinParser: P, SkinHistory: H, OmarchyFiles: O, console, Date: { now: () => world.now },
     Qt: { callLater: done => { later.push(done) }, md5 },
     Quickshell: { screens: DISPLAYS.map(name => ({ name })) },
-    builtinSkins: P.builtinSkins(), userSkins: [], userSkinsDir: "/skins", legacySkinsDir: "/old",
+    builtinSkins: P.builtinSkins(), userSkins: [], userSkinsDir: "/skins", legacySkinsDir: "/old", barConfig: null,
     activeSkinId: "floating", followTheme: false, themeSkin: null, standard: false,
     hasCustomDraft: false, customSkin: null, draftBaseHash: "",
     monitorSkins: {}, monitorDrafts: {}, monitorDraftBaseHashes: {},

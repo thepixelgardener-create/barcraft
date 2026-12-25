@@ -74,6 +74,7 @@ Item {
     property string borderRole: "none"
     property string widgetStyle: "plain"
     property bool shadow: true
+    property bool blur: false
     property real shadowStrength: 0.5
     property string bezel: "raised"
     property real bezelStrength: 0.5

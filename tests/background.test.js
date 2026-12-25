@@ -32,7 +32,7 @@ function createEngine(world) {
     preBlurBackground: "", presetsVersion: P.PRESETS_VERSION, prefs: P.normalizePrefs({}),
     hasCustomDraft: false, customSkin: null, draftBaseHash: "",
     monitorSkins: {}, monitorDrafts: {}, monitorDraftBaseHashes: {},
-    barGlassy: false, barTransparent: true, revision: 0, _tokenEpoch: 0,
+    revision: 0, _tokenEpoch: 0,
     _backgroundPending: "", _backgroundBefore: "", _backgroundChecks: 0, _lastConfigJson: "", _savedJson: "",
     findSkinById: id => skins.find(skin => skin.id === id) || null
   }, Object.assign({
