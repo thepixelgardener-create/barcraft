@@ -72,7 +72,7 @@ Written 2026-12-25.
 **Why.** Every problem above was invisible to the unit tests.
 
 **Do**
-- [tests/real-shell.sh](../tests/real-shell.sh) installs Barcraft like a user would, in Omarchy's own hidden `test/headless` session, on the latest release and on the current dev version. It wears every skin, saves `shell.json` in place, adds a second monitor, switches bars, restarts the shell and uninstalls.
+- [tests/real-shell.sh](../tests/real-shell.sh) installs Barcraft like a user would, in Omarchy's own hidden `test/headless` session, on the latest release and on the current dev version. It wears every skin, takes one through Studio by keyboard, saves `shell.json` in place, adds a second monitor, switches bars, restarts the shell, updates and uninstalls.
 - It needs a desktop with Omarchy's packages, so it runs by hand and not in CI.
 
 **Tests**
@@ -140,7 +140,20 @@ Written 2026-12-25.
 **Tests**
 - In the real shell, on both channels: updating from 0.99.1 leaves the bar complete, and after the restart the skin, icon sizes, menu entries, update hook and blur are as before. A made-up next version is announced once and runs after the restart.
 
-### 13. Release
+### 13. Paste works again (done on `dev`, 2026-12-25)
+
+**Why.** The Paste button did nothing in every release from 0.9.3 to 0.99.1. A property declared as a number was given a text, which QML refuses, so the clipboard was never read. The unit tests ran the same code in node, which takes anything.
+
+**Do**
+- The property is a text.
+- The unit tests that run Barcraft's QML functions in node give every property its declared type and refuse anything else ([tests/qml-types.js](../tests/qml-types.js)). They found no second case.
+
+**Tests**
+- `tests/undo.test.js` pastes the way the button does. With the old type it fails and names the property.
+- In the real shell, on both channels, by keyboard: Studio copies, pastes, saves, renames and deletes a skin. 0.99.1 stops at the paste.
+- By hand, on 4.6.3: names with umlauts, `&`, HTML and Chinese characters arrive unchanged. An empty clipboard, plain text, a picture, a typo and 40 KB of text leave the skin alone.
+
+### 14. Release
 
 - `CHANGELOG.md`, `manifest.json` and `SkinEngine.qml` say 0.99.5. The animated marketplace preview is already on `dev` and ships with it.
 - These all pass:

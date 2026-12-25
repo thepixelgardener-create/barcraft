@@ -8,6 +8,7 @@ const P = Object.assign(
   require(path.join(__dirname, "..", "SkinParser.js"))
 )
 const H = require(path.join(__dirname, "..", "SkinHistory.js"))
+const qmlTypes = require("./qml-types.js")
 
 let passed = 0
 function test(name, fn) {
@@ -638,6 +639,7 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
     get() { return ctx.standard && !(ctx.previewSkin && ctx.previewScreen === "") }
   })
 
+  qmlTypes(ctx, "SkinEngine.qml")
   const fns = [
     "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft",
     "_look", "_remember", "_closeStep", "canUndo", "undo", "_stepTo", "_wear", "isUserSkin",
@@ -1014,6 +1016,7 @@ test("StudioContent resets screenTarget when edited monitor disconnects without 
       clearPreview: () => { previewCleared++ }
     }
   })
+  qmlTypes(ctx, "StudioContent.qml")
   vm.runInContext(m[1], ctx)
 
   // Still connected: stays on DP-2.
@@ -1112,6 +1115,7 @@ test("StudioContent only honours an overwrite confirmation on the target and has
       saveUserSkin: (name, force, target, hash) => { calls.push({ name, force, target, hash }); return { ok: true } }
     }
   })
+  qmlTypes(ctx, "StudioContent.qml")
   vm.runInContext(m[1], ctx)
   ctx.saveSkin()
   assert.deepStrictEqual(calls[0], { name: "Neon", force: false, target: "", hash: "" })
@@ -1289,6 +1293,7 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
       return ctx.findSkinById(ctx.activeSkinId) || P.defaultSkin()
     }
   })
+  qmlTypes(ctx, "SkinEngine.qml")
   const fns = [
     "normalizeTarget", "_bumpToken", "_setMonitorDraft",
     "_draftBaseHashFor", "_setDraftBaseHash", "_captureDraftBaseHash",
@@ -1356,6 +1361,7 @@ test("StudioContent syncInitialScreenTarget lands on overridden host screen", ()
       clearPreview() {}
     }
   })
+  qmlTypes(ctx, "StudioContent.qml")
   vm.runInContext(m1[1] + "\n" + m2[1], ctx)
 
   // Host screen has its own override -> Studio opens targeting it.
@@ -1753,6 +1759,7 @@ test("signature changes switch default ink while retaining explicit custom ink",
     committedSkinFor: () => ctx.customSkin, _remember() {}, _bumpToken() {}, persistDebounce: { restart() {} },
     revision: 0, customSkin: P.builtinSkins().find(s => s.id === "farbenlehre")
   })
+  qmlTypes(ctx, "SkinEngine.qml")
   vm.runInContext(fn, ctx)
   ctx.updateField("art", "tokyo-night")
   assert.strictEqual(ctx.customSkin.customForeground, "")
@@ -1799,6 +1806,7 @@ test("applyConfigBlock suppresses Barcraft's own persisted stateJson echo includ
     applyState() { applied++ },
     syncIntegration() {}
   })
+  qmlTypes(ctx, "SkinEngine.qml")
   vm.runInContext("var engine = this;\n" + method("stateJson") + "\n" + method("applyConfigBlock"), ctx)
   const written = ctx.stateJson()
   ctx._lastConfigJson = written
@@ -1840,6 +1848,7 @@ test("syncMenu stays quiet on unreadable file when disabled and syncUpdateHook s
       removeFileIfUnchanged(_p, _h, done) { done(false, 1) }
     }
   })
+  qmlTypes(ctx, "BarcraftIntegrations.qml")
   vm.runInContext("var integrations = this;\n" + method("syncMenu") + "\n" + method("syncUpdateHook"), ctx)
 
   // Disabled omarchyMenu + unreadable file (e.g. symlink) must not emit status.menuConflict.

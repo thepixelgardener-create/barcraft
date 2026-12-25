@@ -1311,7 +1311,7 @@ Item {
   }
 
   property string _pasteTarget: ""
-  property int _pasteToken: -1
+  property string _pasteToken: ""
 
   function importFromClipboard(screenName) {
     if (pasteProc.running) return

@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Paste** works again. Since 0.9.3 the button did nothing and didn't say so either, so a skin someone sent as text only worked when saved as a file.
 - The bar gets its widgets back by itself. Saving `shell.json` in place, as many editors do, or switching from another replacement bar right after a shell start could leave only the Studio button until the shell was restarted. Omarchy rebuilds the bar in those cases but hands it a widget list without components (omacom/omarchy#12516, #22666). Barcraft now notices and asks for a plugin rescan, which fills the bar again in about a second without closing panels or restarting services. A widget that never loads gets two tries and is then left alone.
 - A Glassy bar you pick yourself stays. If you had used a blurred skin before, the next shell start set the background back to what it was before that skin.
 - Skins picked quickly one after the other end up right. Going from a blurred skin to a plain one and back within a moment could leave the bar blurred or the blur missing, and on a slow disk even bring back the skin you had just left. Barcraft and Omarchy's `omarchy-bar background` each rewrite all of `shell.json`, so now one waits for the other.

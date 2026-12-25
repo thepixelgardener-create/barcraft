@@ -10,6 +10,7 @@ const path = require("node:path")
 const vm = require("node:vm")
 const { test } = require("node:test")
 const P = require("../SkinParser.js")
+const qmlTypes = require("./qml-types.js")
 
 const read = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8")
 const builtin = id => P.builtinSkins().find(skin => skin.id === id) || null
@@ -135,6 +136,7 @@ test("studio opens every tab, also by its first name", () => {
   const opened = tab => {
     const studio = vm.createContext({ tabs, activeTab: "", textEditing: false, tabRow: null, engine: null,
       previewTimer: { stop() {} }, body: { flickable: {} } })
+    qmlTypes(studio, "StudioContent.qml")
     vm.runInContext(body, studio)
     studio.setTab(tab)
     return studio.activeTab

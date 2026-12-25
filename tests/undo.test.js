@@ -13,6 +13,7 @@ const { test } = require("node:test")
 const H = require("../SkinHistory.js")
 const O = require("../OmarchyFiles.js")
 const P = require("../SkinParser.js")
+const qmlTypes = require("./qml-types.js")
 
 const engineQml = fs.readFileSync(path.join(__dirname, "..", "SkinEngine.qml"), "utf8")
 const functions = Array.from(engineQml.matchAll(/^  (function \w+\([^\n]*\) \{(?:[^\n]*\}$|[\s\S]*?^  \}))/gm), match => match[1])
@@ -23,7 +24,7 @@ const DISPLAYS = ["DP-1", "DP-2"]
 function createEngine(saved = {}) {
   const files = {}
   const later = []
-  const world = { files, now: 1e6, wait: null, notices: [] }
+  const world = { files, now: 1e6, wait: null, notices: [], clipboard: "", clipboardCode: 0, exitFirst: false }
   const engine = vm.createContext(Object.defineProperties({
     SkinParser: P, SkinHistory: H, OmarchyFiles: O, console, Date: { now: () => world.now },
     Qt: { callLater: done => { later.push(done) }, md5 },
@@ -33,11 +34,17 @@ function createEngine(saved = {}) {
     hasCustomDraft: false, customSkin: null, draftBaseHash: "",
     monitorSkins: {}, monitorDrafts: {}, monitorDraftBaseHashes: {},
     previewSkin: null, previewScreen: "", prefs: P.normalizePrefs({}),
-    revision: 0, stateLoaded: true, settled: true, isPrimary: true, shellApi: null,
+    presetsVersion: P.PRESETS_VERSION, revision: 0, stateLoaded: true, settled: true, isPrimary: true, shellApi: null,
     _undoLooks: [], _redoLooks: [], _stepOpen: false, _lastEdit: "", _lastEditAt: 0,
     _editTokens: {}, _tokenEpoch: 0, _recentSavedSlugs: [], _backgroundPending: "",
     strings: { t: key => key }, persistDebounce: { restart() { engine.persistState() }, stop() {} },
     saveOverwriteArmed() { assert.fail("nobody else wrote the file") }, skinRenamed() {},
+    // wl-paste: its text and its exit come a moment later, in either order.
+    pasteProc: { set running(on) {
+      const text = () => { engine._pasteText = world.clipboard; engine._pasteStreamDone = true; engine._finishPaste() }
+      const exit = () => { engine._pasteExitCode = world.clipboardCode; engine._pasteProcDone = true; engine._finishPaste() }
+      later.push(...(world.exitFirst ? [exit, text] : [text, exit]))
+    } },
     notice: (key, arg) => { world.notices.push([key, arg]) },
     store: {
       hashForPath: file => file in files ? md5(files[file]) : "",
@@ -66,7 +73,8 @@ function createEngine(saved = {}) {
       return this.usingThemeSkin ? this.themeSkin : this.findSkinById(this.activeSkinId) || P.defaultSkin()
     } }
   }))
-  vm.runInContext("var engine = this\n" + functions.join("\n"), engine)
+  qmlTypes(engine, "SkinEngine.qml")
+  vm.runInContext("'use strict'\nvar engine = this\n" + functions.join("\n"), engine)
   engine.syncBlur = () => {}
   engine.persistState = () => { world.saved = world.state() }
   world.engine = engine
@@ -122,12 +130,13 @@ test("every kind of change can be undone and redone", () => {
     "icon size": e => e.setSharedIconScale(1.2),
     "a reset": e => e.resetTarget(""),
     "a reset on one display": e => e.resetTarget("DP-1"),
-    "a paste": e => e.importText(paste),
-    "a paste on one display": e => e.importText(paste, "DP-2")
+    "a paste": e => e.importFromClipboard(),
+    "a paste on one display": e => e.importFromClipboard("DP-2")
   }
   for (const [name, change] of Object.entries(changes)) {
     const world = createEngine({ mine: 30, other: 50 })
     world.engine.themeSkin = themeSkin
+    world.clipboard = paste
     // Unsaved edits on the main skin and on DP-1, blur on two of three.
     world.act(e => e.selectSkin("mine"))
     world.act(e => e.updateField("blur", true))
@@ -147,6 +156,27 @@ test("every kind of change can be undone and redone", () => {
       assert.equal(world.saved, after, name + ", redone and saved")
     }
     assert.equal(world.redo(), false, name)
+  }
+})
+
+test("Paste puts on what the clipboard holds, unless it can't be used or something else was picked meanwhile", () => {
+  for (const exitFirst of [false, true]) {
+    for (const display of ["", "DP-2"]) {
+      const world = createEngine()
+      const seen = (code, text, meanwhile) => {
+        Object.assign(world, { exitFirst, clipboardCode: code, clipboard: text, notices: [] })
+        world.act(e => { e.importFromClipboard(display); if (meanwhile) meanwhile(e) })
+        return [world.height(display)].concat(...world.notices)
+      }
+      const before = world.height(display)
+      assert.deepEqual(seen(4, paste), [before, "status.importFailed", ""], "not read to the end")
+      assert.deepEqual(seen(3, ""), [before, "status.importTooLarge", ""], "a whole book")
+      assert.deepEqual(seen(0, ""), [before, "status.importFailed", ""], "nothing")
+      assert.deepEqual(seen(0, "hello"), [before, "status.importError", "Line 1: invalid TOML syntax"], "no skin")
+      assert.deepEqual(seen(0, paste, e => e.updateField("height", 28, display)), [28], "changed while it was read")
+      assert.deepEqual(seen(0, paste), [44, "status.imported", "Pasted"])
+      assert.equal(world.height(display ? "DP-1" : "DP-2"), display ? before : 44)
+    }
   }
 })
 

@@ -17,6 +17,7 @@ const P = Object.assign(
   require(path.join(__dirname, "..", "SkinParser.js"))
 )
 const H = require(path.join(__dirname, "..", "SkinHistory.js"))
+const qmlTypes = require("./qml-types.js")
 
 let passed = 0
 function test(name, fn) {
@@ -287,6 +288,7 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
   Object.defineProperty(ctx, "activeSkin", {
     get() { return (ctx.previewSkin && ctx.previewScreen === "") ? ctx.previewSkin : ctx.committedSkin }
   })
+  qmlTypes(ctx, "SkinEngine.qml")
   const fns = [
     "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft",
     "_look", "_remember", "_closeStep", "undo", "redo", "_stepTo", "_wear", "_updateLooks",
@@ -730,6 +732,7 @@ function loadStoreHashes() {
     return m[1]
   }
   const ctx = vm.createContext({ Qt: { md5 }, skinHashes: {}, _hashGen: 0, _hashGenByPath: {}, _scanStartGen: 0 })
+  qmlTypes(ctx, "SkinStore.qml")
   vm.runInContext(["hashForPath", "recordHash", "clearHash", "_touchHash", "_mergeScanHashes"].map(method).join("\n"), ctx)
   return ctx
 }
@@ -1665,6 +1668,7 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
       runCommand: argv => commands.push(argv)
     })
     ctx.engine = ctx
+    qmlTypes(ctx, "SkinEngine.qml")
     for (const fn of ["stateJson", "_studioButtonChanged", "persistState", "applyState", "applyLegacyText", "_startLegacyArchive", "_verifyAndArchiveLegacy", "loadState"]) {
       vm.runInContext(method(fn), ctx)
     }

@@ -62,7 +62,7 @@ snapshot() {
 }
 
 if [[ ${1:-} != --inside ]]; then
-  for command in dbus-run-session git Hyprland jq node quickshell; do
+  for command in dbus-run-session git Hyprland jq node quickshell wl-copy wtype; do
     command -v "$command" >/dev/null || { echo "real-shell.sh needs $command" >&2; exit 2; }
   done
   work=$(mktemp -d)
@@ -244,6 +244,42 @@ undoes_and_redoes() {
     [[ $(barcraft redo) == "nothing to redo" ]] || { echo "#   $(look)"; return 1; }
 }
 
+# Presses keys, as someone sitting there would. 3xDown is Down three times.
+press() {
+  local key times
+  for key; do
+    times=1
+    [[ $key =~ ^([0-9]+)x(.+)$ ]] && times=${BASH_REMATCH[1]} key=${BASH_REMATCH[2]}
+    while (( times-- )); do wtype -k "$key"; sleep 0.1; done
+  done
+}
+
+# A skin's life in Studio, all of it by keyboard. The way to each button starts
+# at an end of the page, so it only changes when the rows there do.
+saved_skins() { (cd "$omarchy_home/bar/skins" 2>/dev/null && ls); }
+copied() { [[ $(timeout 2 wl-paste --type text 2>/dev/null) == *'"Matrix"'* ]]; }
+pasted() { wears draft && [[ $(jq -r .bar.barcraft.draft.name "$config") == Matrix ]]; }
+saved_as() { wears "$1" && [[ $(saved_skins) == "$1.toml" ]]; }
+deleted() { wears draft && [[ -z $(saved_skins) ]]; }
+studio_works() {
+  local step
+  barcraft setSkin matrix
+  barcraft studio colors
+  sleep 1
+  for step in copied pasted "saved_as matrix-custom" "saved_as my-matrix" deleted; do
+    case $step in
+      copied) press 8xUp 2xLeft Return ;;                        # first in the top row
+      pasted) barcraft setSkin floating; press Right Return ;;   # beside it
+      *matrix-custom) press 25xDown Up Return ;;                 # over Reset, the last one
+      *my-matrix) press 1 8xUp 4xDown r; wtype "My Matrix"; press Return ;;
+      deleted) press 2xDelete ;;
+    esac
+    within 3 $step || { echo "#   not $step: wears $(barcraft current), saved: $(saved_skins)"; return 1; }
+  done
+  press Escape
+  barcraft setSkin floating
+}
+
 reports_healthy() {
   local report
   report=$(barcraft doctor)
@@ -342,6 +378,7 @@ run omarchy-bar background none
 sleep 1
 check "skins picked quickly one after the other end up right" keeps_up_with_quick_picks
 check "undo and redo take Omarchy's background along" undoes_and_redoes
+check "Studio copies, pastes, saves, renames and deletes a skin by keyboard" studio_works
 
 mkdir -p "$omarchy_home/bar/skins"
 printf '[bar-skin]\nformat = 1\nname = "Big Glass"\npreset = "frosted"\nicon-scale = 1.30\n' >"$omarchy_home/bar/skins/big-glass.toml"

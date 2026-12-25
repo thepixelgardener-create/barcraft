@@ -13,6 +13,7 @@ const { isDeepStrictEqual } = require("node:util")
 const { test } = require("node:test")
 const O = require("../OmarchyFiles.js")
 const P = require("../SkinParser.js")
+const qmlTypes = require("./qml-types.js")
 
 const engineQml = fs.readFileSync(path.join(__dirname, "..", "SkinEngine.qml"), "utf8")
 const METHODS = ["currentOmarchyBackground", "_wantsGlassy", "syncBlur", "_changeBackground", "_askForBackground",
@@ -38,13 +39,17 @@ function createEngine(world) {
     committedBlur: { get() { return isBlurred(this.activeSkinId) } },
     configBlock: { get() { return this.barConfig.barcraft || null } }
   }, Object.getOwnPropertyDescriptors(world))))
+  qmlTypes(context, "SkinEngine.qml")
   for (const name of METHODS) {
     const body = engineQml.match(new RegExp("^  (function " + name + "\\([^\\n]*\\) \\{(?:[^\\n]*\\}$|[\\s\\S]*?^  \\}))", "m"))
     assert.ok(body, name + " must exist in SkinEngine.qml")
     vm.runInContext(body[1], context)
   }
   // As in QML, an id is in scope by its name but is no member of the engine.
-  vm.runInContext("var engine = new Proxy(this, { get: (item, name) => /^(persistDebounce|backgroundTimer)$/.test(name) ? undefined : item[name] })", context)
+  vm.runInContext(`var engine = new Proxy(this, {
+    get: (item, name) => /^(persistDebounce|backgroundTimer)$/.test(name) ? undefined : item[name],
+    set: (item, name, value) => { item[name] = value; return true }
+  })`, context)
   return context
 }
 
