@@ -112,6 +112,10 @@ QtObject {
   readonly property string gradientToHex: resolveRef(gradientTo)
 
   readonly property color resolvedAccent: customAccentHex !== "" ? Qt.color(customAccentHex) : Commons.Color.accent
+  // The line under a widget whose panel is open: Omarchy's accent, unless the
+  // bar has that color itself.
+  readonly property color markColor: !standard && !hasArt && contrastRatio(opaque(surfaceColor), Commons.Color.accent) < 1.5
+    ? effectiveForeground : Commons.Color.accent
 
   // Omarchy's Glassy bar keeps its see-through look for auto-alpha skins that
   // don't ask for blur. A skin that does stays opaque enough for Hyprland's

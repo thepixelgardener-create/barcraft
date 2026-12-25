@@ -1452,7 +1452,8 @@ Item {
   // Disambiguated user files (draft/standard from 0.6, or any saved file whose
   // filename slug now matches a newly added built-in preset) load as "<id>-saved".
   // Reserved action ids always migrate; built-in id collisions migrate once per
-  // presetsVersion bump so a later user choice of the new built-in is never moved.
+  // presetsVersion bump, and only for the built-ins it added, so whoever chose a
+  // built-in is never moved. Before version 2 a saved skin won over a built-in.
   property var _renamedSkinIds: ({})
   property bool _initialScanDone: false
   function _migrateRenamedIds() {
@@ -1462,7 +1463,8 @@ Item {
     function moved(id) {
       var key = String(id || "")
       if (key === "theme" || key === "theme-skin") return ""
-      if (!migrateAll && key !== "draft" && key !== "standard") return ""
+      var isNew = migrateAll && (presetsVersion < 2 || SkinParser.PRESET_SINCE[key] > presetsVersion)
+      if (!isNew && key !== "draft" && key !== "standard") return ""
       return Object.prototype.hasOwnProperty.call(map, key) ? String(map[key]) : ""
     }
     var changed = false

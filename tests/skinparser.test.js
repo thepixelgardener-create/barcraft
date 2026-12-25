@@ -306,7 +306,7 @@ test("classic presets follow Omarchy sizing with distinct glass and pill corners
 
 test("built-in presets include statusline and amiga with expected defaults", () => {
   const list = P.builtinSkins()
-  assert.strictEqual(list.length, 27)
+  assert.strictEqual(list.length, 35)
   const dev = list.find(s => s.id === "statusline")
   assert.ok(dev)
   assert.strictEqual(dev.id, "statusline")
@@ -1551,7 +1551,7 @@ test("all built-in presets round-trip cleanly, keep iconScale=1, carry en/de i18
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "i18n", "en.json"), "utf8"))
   const de = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "i18n", "de.json"), "utf8"))
   const list = P.builtinSkins()
-  assert.strictEqual(list.length, 27, "expected 27-preset gallery (8 essentials + 16 Omarchy signatures + 3 Wild Craft)")
+  assert.strictEqual(list.length, 35, "expected 35-preset gallery (12 essentials + 20 Omarchy signatures + 3 Wild Craft)")
   const seen = new Set()
   const validGroups = new Set(["essentials", "omarchy", "wild"])
   for (const s of list) {
@@ -1583,11 +1583,11 @@ test("all built-in presets round-trip cleanly, keep iconScale=1, carry en/de i18
 
   // Simulate SkinLook's WCAG auto-ink choice across representative dark & light palettes.
   const palettes = [
-    { name: "tokyo-night", background: "#1a1b26", darker_background: "#13141c", lighter_background: "#24283b", foreground: "#c0caf5", accent: "#7aa2f7" },
-    { name: "rose-pine", background: "#191724", darker_background: "#13111c", lighter_background: "#26233a", foreground: "#e0def4", accent: "#ebbcba" },
-    { name: "gruvbox", background: "#282828", darker_background: "#1d2021", lighter_background: "#3c3836", foreground: "#ebdbb2", accent: "#d79921" },
-    { name: "catppuccin-latte", background: "#eff1f5", darker_background: "#dce0e8", lighter_background: "#ffffff", foreground: "#4c4f69", accent: "#1e66f5" },
-    { name: "white", background: "#ffffff", darker_background: "#eceef2", lighter_background: "#f8f9fb", foreground: "#1b1d24", accent: "#3b82f6" }
+    { name: "tokyo-night", background: "#1a1b26", darker_background: "#13141c", lighter_background: "#24283b", foreground: "#c0caf5", accent: "#7aa2f7", selection: "#292e42" },
+    { name: "rose-pine", background: "#191724", darker_background: "#13111c", lighter_background: "#26233a", foreground: "#e0def4", accent: "#ebbcba", selection: "#403d52" },
+    { name: "gruvbox", background: "#282828", darker_background: "#1d2021", lighter_background: "#3c3836", foreground: "#ebdbb2", accent: "#d79921", selection: "#504945" },
+    { name: "catppuccin-latte", background: "#eff1f5", darker_background: "#dce0e8", lighter_background: "#ffffff", foreground: "#4c4f69", accent: "#1e66f5", selection: "#ccd0da" },
+    { name: "white", background: "#ffffff", darker_background: "#eceef2", lighter_background: "#f8f9fb", foreground: "#1b1d24", accent: "#3b82f6", selection: "#c0c0c0" }
   ]
   const hexRgb = h => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255]
   const srgb = c => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
@@ -1615,6 +1615,11 @@ test("all built-in presets round-trip cleanly, keep iconScale=1, carry en/de i18
         const dWorst = Math.min(...surfaces.map(sf => ratio(sf, dark)))
         const lWorst = Math.min(...surfaces.map(sf => ratio(sf, light)))
         fg = dWorst >= lWorst ? dark : light
+      }
+      // Then the skin's own Text contrast deepens it (adjustColorContrast).
+      if (s.contrast > 1) {
+        const target = 0.2126 * fg[0] + 0.7152 * fg[1] + 0.0722 * fg[2] >= 0.45 ? 1 : 0
+        fg = fg.map(c => c + (target - c) * Math.min(0.65, (s.contrast - 1) * 0.95))
       }
       const worst = Math.min(...surfaces.map(sf => ratio(sf, fg)))
       assert.ok(worst >= 4.5, `${s.id} on ${pal.name} contrast ${worst.toFixed(2)} < 4.5`)
@@ -1646,9 +1651,20 @@ test("new built-in preset ids disambiguate colliding user skins, pin saved slugs
 
   const legacyState = P.stateFromJson({ skin: "crystal" })
   assert.strictEqual(legacyState.presetsVersion, 1)
+  assert.strictEqual(P.stateFromJson({ studioButtonPlaced: true }).presetsVersion, P.PRESETS_VERSION, "a new install has nothing to migrate")
   const v2Json = P.stateToJson("crystal", true, null, {}, {}, false, {}, { presetsVersion: P.PRESETS_VERSION })
   assert.strictEqual(v2Json.presetsVersion, P.PRESETS_VERSION)
   assert.strictEqual(P.stateFromJson(v2Json).presetsVersion, P.PRESETS_VERSION)
+})
+
+// Without it, a saved skin of the same name is taken off the bar by an update.
+test("every built-in that 0.99.1 didn't have says which presetsVersion it came with", () => {
+  const before = `floating islands frosted capsule editorial statusline liquid crystal lumon starship gargantuan retro-82
+    hackerman jade-horse kanagawa farbenlehre golden-spiral fugue matte-black ristretto ethereal last-horizon vantablack
+    tokyo-night matrix runeforge amiga`.split(/\s+/)
+  const added = P.builtinSkins().map(s => s.id).filter(id => !before.includes(id))
+  assert.deepStrictEqual(Object.keys(P.PRESET_SINCE).sort(), Array.from(added).sort())
+  assert.strictEqual(Math.max(...Object.values(P.PRESET_SINCE)), P.PRESETS_VERSION)
 })
 
 test("applyBarIconOverrides guards root bar.* / inline bar table and multiline array brackets", () => {

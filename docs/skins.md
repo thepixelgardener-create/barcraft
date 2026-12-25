@@ -15,7 +15,7 @@ The fastest way to build a skin is visually:
    Barcraft writes `~/.config/omarchy/bar/skins/<slug>.toml` and lists it under **Your skins**.
 5. Press **Copy** at the top of Studio to share a skin, or **Paste** to try one from your clipboard; [undo](reference.md#undo) goes back. Shared skins collect in the pinned [Share your skin](https://github.com/thepixelgardener-create/barcraft/issues/4) thread.
 
-Choose **Skins → Artwork only** to try any of the 16 signatures or three Wild Craft designs on your current layout. The preview keeps your size, spacing, opacity and widget style. Artwork runs across the bar in one piece, even on an Islands layout. Choose **Clean** or press Delete on an artwork tile to restore the underlying layout, fill, border, shadow and bezel.
+Choose **Skins → Artwork only** to try any of the 20 signatures or three Wild Craft designs on your current layout. The preview keeps your size, spacing, opacity and widget style. Artwork runs across the bar in one piece, even on an Islands layout. Choose **Clean** or press Delete on an artwork tile to restore the underlying layout, fill, border, shadow and bezel.
 
 Compact bars such as Liquid and Ethereal treat the selected length as a preference. They can grow to fit the outer widgets and the centered group, up to the space between the screen margins.
 
@@ -31,7 +31,7 @@ Drop any `.toml` file into `~/.config/omarchy/bar/skins/` (reloads automatically
 
 ### Shorthand (extend a built-in preset)
 
-Set `preset` to any built-in — Essentials (`floating`, `islands`, `frosted`, `capsule`, `editorial`, `statusline`, `liquid`, `crystal`), Omarchy Signatures (`lumon`, `starship`, `gargantuan`, `retro-82`, `hackerman`, `jade-horse`, `kanagawa`, `farbenlehre`, `golden-spiral`, `fugue`, `matte-black`, `ristretto`, `ethereal`, `last-horizon`, `vantablack`, `tokyo-night`), or Wild Craft (`matrix`, `runeforge`, `amiga`) — or any saved skin ID and override only the keys you want to change:
+Set `preset` to any built-in — Essentials (`floating`, `islands`, `frosted`, `capsule`, `editorial`, `statusline`, `liquid`, `crystal`, `tiles`, `keycaps`, `vivid`, `dusk`), Omarchy Signatures (`lumon`, `starship`, `gargantuan`, `retro-82`, `hackerman`, `jade-horse`, `kanagawa`, `farbenlehre`, `golden-spiral`, `fugue`, `matte-black`, `ristretto`, `ethereal`, `last-horizon`, `vantablack`, `tokyo-night`, `nord`, `everforest`, `catppuccin`, `rose-pine`), or Wild Craft (`matrix`, `runeforge`, `amiga`) — or any saved skin ID and override only the keys you want to change:
 
 ```toml
 [bar-skin]
@@ -94,7 +94,7 @@ name              = "Islands"
 description       = "Separate floating pills for left, center, and right"
 preset            = "islands"        # optional base: any built-in or saved skin id
 mode              = "islands"        # edge | floating | islands
-art               = "none"           # none | lumon | starship | gargantuan | retro-82 | hackerman | jade-horse | kanagawa | farbenlehre | golden-spiral | fugue | matte-black | ristretto | ethereal | last-horizon | vantablack | tokyo-night | matrix | runeforge | amiga
+art               = "none"           # none | lumon | starship | gargantuan | retro-82 | hackerman | jade-horse | kanagawa | farbenlehre | golden-spiral | fugue | matte-black | ristretto | ethereal | last-horizon | vantablack | tokyo-night | nord | everforest | catppuccin | rose-pine | matrix | runeforge | amiga
 theme-tint        = false            # tint signature or Wild Craft art with the theme
 bezel             = "none"           # none | raised | inset | ridge | glass
 bezel-strength    = 0.75             # 0.15 - 1.00
@@ -145,4 +145,5 @@ accent-hairline   = true
 - For a standard preset, add a `preset({ ... })` entry in [SkinParser.js](../SkinParser.js) with its gallery group.
 - For a signature, add a 960×64 PNG under `assets/skins/<id>.png` and an entry in `TEXTURE_ART_META`. Set `cap` in source pixels and the left and right widget insets for a 30px bar. For optional details, put self-contained SVGs in `assets/skins/details/` and register their basenames as `startMark` or `endMark`. The latter mirrors the artwork. [SignatureSurface.qml](../SignatureSurface.qml) loads only registered IDs.
 - For procedural art, register the ID in `VALID_ARTS`, add a static canvas to [BarArtLayer.qml](../BarArtLayer.qml) and add a Wild Craft preset with the artwork ID in [SkinParser.js](../SkinParser.js).
+- Raise `PRESETS_VERSION` and list the new skin in `PRESET_SINCE`. Someone may wear a saved skin of that name, and an update must not swap it.
 - Add the matching labels and descriptions to [English](../i18n/en.json) and [German](../i18n/de.json). Update the gallery tests and run the [CI checks](../.github/workflows/ci.yml) and `omarchy plugin validate .`.

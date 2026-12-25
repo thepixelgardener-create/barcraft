@@ -719,6 +719,23 @@ test("a 0.6 choice of a saved 'Draft' or 'Standard' skin follows its new id", ()
     h.ctx._migrateRenamedIds()
     assert.strictEqual(h.ctx.activeSkinId, "crystal")
     assert.strictEqual(h.getPersists(), 2)
+
+    // 0.99.1 (presetsVersion 2) already had the built-in "crystal", so whoever
+    // chose that keeps it. A saved "nord" was the only one, and stays on too.
+    h.ctx.presetsVersion = 2
+    h.ctx.monitorSkins = { "DP-2": "nord", "HDMI-A-1": "liquid" }
+    h.ctx.monitorDrafts = { "DP-3": Object.assign(P.copySkin(P.builtinSkins()[0]), { id: "nord" }) }
+    h.ctx._renamedSkinIds = { crystal: "crystal-saved", liquid: "liquid-saved", nord: "nord-saved" }
+    h.ctx._migrateRenamedIds()
+    assert.strictEqual(h.ctx.activeSkinId, "crystal")
+    assert.strictEqual(JSON.stringify(h.ctx.monitorSkins), JSON.stringify({ "DP-2": "nord-saved", "HDMI-A-1": "liquid" }))
+    assert.strictEqual(h.ctx.monitorDrafts["DP-3"].id, "nord-saved")
+    assert.strictEqual(h.ctx.presetsVersion, P.PRESETS_VERSION)
+
+    // The built-in Nord, picked after that, stays as well.
+    h.ctx.activeSkinId = "nord"
+    h.ctx._migrateRenamedIds()
+    assert.strictEqual(h.ctx.activeSkinId, "nord")
   } finally {
     cleanupDir(env.root)
   }

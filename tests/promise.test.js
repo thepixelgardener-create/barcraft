@@ -16,11 +16,13 @@ const read = name => fs.readFileSync(path.join(__dirname, "..", name), "utf8")
 const builtin = id => P.builtinSkins().find(skin => skin.id === id) || null
 const inspect = text => P.inspectToml("[bar-skin]\n" + text, "mine", "user", builtin)
 
-const SKINS = `floating islands frosted capsule editorial statusline liquid crystal lumon starship
-  gargantuan retro-82 hackerman jade-horse kanagawa farbenlehre golden-spiral fugue matte-black ristretto
-  ethereal last-horizon vantablack tokyo-night matrix runeforge amiga`.split(/\s+/)
+const SKINS = `floating islands frosted capsule editorial statusline liquid crystal tiles keycaps vivid dusk
+  lumon starship gargantuan retro-82 hackerman jade-horse kanagawa farbenlehre golden-spiral fugue matte-black
+  ristretto ethereal last-horizon vantablack tokyo-night nord everforest catppuccin rose-pine
+  matrix runeforge amiga`.split(/\s+/)
 const ARTS = `none lumon starship gargantuan retro-82 hackerman jade-horse kanagawa farbenlehre golden-spiral
-  fugue matte-black ristretto ethereal last-horizon vantablack tokyo-night matrix runeforge amiga`.split(/\s+/)
+  fugue matte-black ristretto ethereal last-horizon vantablack tokyo-night nord everforest catppuccin rose-pine
+  matrix runeforge amiga`.split(/\s+/)
 
 // Key: the property it sets, then every value it takes, or [lowest, highest].
 const KEYS = {

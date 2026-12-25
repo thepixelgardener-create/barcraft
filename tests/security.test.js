@@ -62,13 +62,14 @@ test("only fixed actions and safe Essentials identifiers enter the Omarchy menu"
   ]) }
   const build = () => vm.runInNewContext(fn + "\nmenuEntries()", { engine, OmarchyFiles, strings: { t: k => k } })
   const rows = build()
-  assert.equal(rows.length, 11)
+  assert.equal(rows.length, 15)
   const actions = Array.from(rows.slice(3), row => row[1].action)
-  assert.deepEqual(actions, ["floating", "islands", "frosted", "capsule", "editorial", "statusline", "liquid", "crystal"]
+  assert.deepEqual(actions, ["floating", "islands", "frosted", "capsule", "editorial", "statusline", "liquid", "crystal",
+    "tiles", "keycaps", "vivid", "dusk"]
     .map(id => "omarchy-shell barcraft setSkin '" + id + "'"))
   engine.themeSkin = { name: "untrusted", id: "custom" }
   const withTheme = build()
-  assert.equal(withTheme.length, 12)
+  assert.equal(withTheme.length, 16)
   assert.equal(withTheme[3][1].action, "omarchy-shell barcraft setSkin theme")
   const menu = OmarchyFiles.menuEdit("{}", withTheme)
   assert.ok(menu && !menu.includes("untrusted"))

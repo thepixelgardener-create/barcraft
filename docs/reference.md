@@ -65,7 +65,7 @@ omarchy-shell barcraft ping                            # prints ok while Barcraf
 From 1.0.0 on, these only change in a 2.0:
 
 - **Skins.** A skin or theme skin that loads in 1.0 loads in every 1.x and means the same: `format = 1` with every key, value and range in the [TOML reference](skins.md#complete-bar-skin-toml-reference). New keys come with a higher `format`, so an older Barcraft still takes what it knows.
-- **Names.** The 27 built-in skins keep their ids, in `preset = "islands"` as well as in `setSkin islands`. Their looks may be refined.
+- **Names.** The 35 built-in skins keep their ids, in `preset = "islands"` as well as in `setSkin islands`. Their looks may be refined.
 - **Commands.** Every `omarchy-shell barcraft` command above keeps its name, its argument and what it prints. Only the `doctor` report is meant for people and may change.
 - **Your setup.** Updates keep the skins in `~/.config/omarchy/bar/skins/` and the settings in `bar.barcraft`.
 
