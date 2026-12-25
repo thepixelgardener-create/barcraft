@@ -125,8 +125,6 @@ Column {
     return true
   }
   readonly property var palette: engine ? engine.themeColors : ({})
-  // Skin tiles, four to a row.
-  readonly property real cardWidth: Math.floor((width - Style.spacing.sm * 3) / 4)
 
   spacing: Style.spacing.md
 
@@ -769,7 +767,8 @@ Column {
     // SKINS
     // ========================================================================
     Column {
-      width: parent.width
+      // The tiles leave room for the scrollbar, which lies over the right edge.
+      width: parent.width - (body.overflowing ? body.thickness + Style.spacing.xs : 0)
       spacing: Style.spacing.md
       visible: root.activeTab === "presets" && !!root.engine
 
@@ -1142,10 +1141,10 @@ Column {
         { keys: "1-5", label: root.tr("keys.tabs", "tabs") }
       ].concat(root.canUndo ? [{ keys: "Ctrl+Z", label: root.tr("keys.undo", "undo") }] : []).concat(root.activeTab !== "presets" ? [] : root.artworkOnly ? [
         { keys: "Delete", label: root.tr("keys.clearArt", "clear art") }
-      ] : [
+      ] : root.engine && root.engine.userSkins.length > 0 ? [
         { keys: "R", label: root.tr("keys.rename", "rename") },
         { keys: "Delete", label: root.tr("keys.delete", "delete") }
-      ])
+      ] : [])
 
       Row {
         required property var modelData
@@ -1176,6 +1175,8 @@ Column {
     property bool saved: false
     // Shown in place of the skins while there are none.
     property string emptyText: ""
+    // Four to a row.
+    readonly property real cardWidth: Math.floor((width - Style.spacing.sm * 3) / 4)
 
     width: parent.width
     spacing: Style.spacing.sm
@@ -1203,7 +1204,7 @@ Column {
         StudioSkinCard {
           required property var modelData
           studio: group.studio
-          width: group.studio.cardWidth
+          width: group.cardWidth
           cardId: modelData.id
           skinData: group.studio.artworkBase ? SkinParser.withArtwork(group.studio.artworkBase, modelData.art) : modelData
           title: modelData.name

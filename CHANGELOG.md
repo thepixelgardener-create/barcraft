@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The blur of a skin always turns on. On Omarchy 4.6.3 the bar and `omarchy-bar background glassy` turn it on at the same moment, and now and then that made the command fail and undo the change.
 - Deleting a saved skin leaves the displays that wear it as they are. Each keeps the look as unsaved edits, as the main skin already did, instead of switching to the main skin.
 - Letting go of a slider where you picked it up no longer counts as an edit.
+- Gallery tiles show the frame of a signature along its whole length, and the scrollbar no longer covers their right edge.
 
 ## [0.99.1] - 2026-12-13
 
