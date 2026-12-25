@@ -489,9 +489,13 @@ Column {
   function setCurrent(item) {
     navCurrent = item
     if (!item) return
-    if (!item.inHeader && !item.inFooter) body.ensureVisible(item)
     pendingPreview = item.navPreviewId
     previewTimer.restart()
+  }
+
+  onNavCurrentChanged: Qt.callLater(showCurrent)
+  function showCurrent() {
+    if (keyboardMode && navCurrent && !navCurrent.inHeader && !navCurrent.inFooter) body.ensureVisible(navCurrent)
   }
 
   function navMove(dx, dy) {
@@ -761,6 +765,8 @@ Column {
       + root.spacing * 2
     width: parent.width
     maxHeight: Math.max(Style.space(140), root.maxHeight - chrome)
+    // Messages and key hints come and go below, and take the room with them.
+    onHeightChanged: Qt.callLater(root.showCurrent)
     spacing: Style.spacing.md
 
     // ========================================================================
