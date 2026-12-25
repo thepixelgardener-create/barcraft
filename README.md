@@ -94,7 +94,7 @@ For a separate look on another display, select that monitor in Studio before app
 
 ### Include a skin with your theme
 
-Add a `[bar-skin]` section to your theme’s `shell.toml` or create `shell.bar-skin.toml`. With **Follow theme skin** enabled, Barcraft applies it when someone switches to your theme. Their widgets and layout stay in place.
+Save the skin as `shell.bar-skin.toml` in your theme’s folder, next to `colors.toml`. With **Follow theme skin** enabled, Barcraft applies it when someone switches to your theme. Their widgets and layout stay in place.
 
 ```toml
 [bar-skin]
@@ -104,7 +104,7 @@ border       = "accent"
 border-alpha = 0.55
 ```
 
-The same block works as a standalone file in the saved-skin folder. See the [complete preset list and TOML guide](docs/skins.md) for live theme colors, automatic sizing and custom artwork.
+Don’t create a `shell.toml` for it: Omarchy would use that file instead of the colors it generates for your theme. The same block works as a standalone file in the saved-skin folder. See the [complete preset list and TOML guide](docs/skins.md) for live theme colors, automatic sizing and custom artwork.
 
 ## Compatibility
 

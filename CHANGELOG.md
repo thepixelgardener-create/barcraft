@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Omarchy looks the way it did before when you switch to another bar or uninstall Barcraft. The background from before a blurred skin comes back, and Barcraft's icon sizes, menu entries and update hook go. They return when Barcraft does. Saved skins and settings stay. Uninstalling is now a single command, `omarchy plugin remove thepixelgardener.barcraft`.
+- The theme guide recommends `shell.bar-skin.toml` only. It used to offer a `[bar-skin]` section in `shell.toml` first, but Omarchy stops generating shell colors for a theme that brings its own `shell.toml`. Themes that already ship a full one can keep the section there.
 
 ### Fixed
 

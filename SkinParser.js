@@ -1529,7 +1529,7 @@ function serializeToml(skin, options) {
   var full = !(options && options.compact)
   var lines = [
     "# Barcraft skin. Save as ~/.config/omarchy/bar/skins/<name>.toml,",
-    "# or ship in a theme as shell.bar-skin.toml (or [bar-skin] in shell.toml).",
+    "# or ship it in a theme as shell.bar-skin.toml, next to colors.toml.",
     "[bar-skin]",
     "format           = " + SKIN_FORMAT_VERSION,
     "name             = " + tomlString(s.name),

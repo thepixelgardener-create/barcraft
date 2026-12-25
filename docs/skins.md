@@ -67,14 +67,7 @@ Setting `height`, `edge-margin`, `side-margin`, `radius`, or `background-alpha` 
 
 ## 3. Ship a skin inside an Omarchy theme
 
-Theme authors can bundle a matching bar skin without breaking users who do not have Barcraft installed:
-
-- Add a `[bar-skin]` section directly inside your theme's `shell.toml`, **or**
-- Place it in its own `shell.bar-skin.toml` beside `shell.toml`.
-
-Omarchy's shell ignores `[bar-skin]` when Barcraft is absent. When Barcraft is active and **Follow theme skin** is enabled, switching to your theme activates your bar skin automatically.
-
-Example in a theme's `shell.bar-skin.toml`:
+Save the skin as `shell.bar-skin.toml` in your theme's folder, next to `colors.toml`. What **Copy** gives you in Studio works as it is, and so does a short one:
 
 ```toml
 [bar-skin]
@@ -84,6 +77,11 @@ radius      = "auto"
 border      = "subtle"
 border-alpha = 0.25
 ```
+
+When Barcraft is the bar and **Follow theme skin** is enabled, switching to your theme applies the skin. Without Barcraft, Omarchy ignores it.
+
+- **Don't create a `shell.toml` for this.** Omarchy generates one from your theme's colors, but not if the theme brings its own. A `shell.toml` with only `[bar-skin]` in it costs the theme all its other shell colors. `shell.bar-skin.toml` is added to the generated file instead. If your theme already ships a full `shell.toml`, both ways work.
+- **Leave `'` and `"` out of `name` and `description`.** Omarchy's shell skips a line with a quotation mark inside the value, and the skin shows up without its name. A typographic apostrophe (`’`) is fine.
 
 ---
 
