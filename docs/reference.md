@@ -120,7 +120,7 @@ node tests/leave.test.js                               # what goes back to Omarc
 node tests/promise.test.js                             # what every 1.x keeps: skin format, names, commands, settings
 node tests/undo.test.js                                # undo and redo on every display, also past saves, renames and deletions
 ./scripts/qmllint.sh                                   # Qt 6 qmllint gate matching Omarchy's shell/.qmllint.ini
-QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input tests
+tests/qt.sh                                            # the real engine and Studio in Qt, every control by keyboard and mouse, and the parts they are made of
 tests/real-shell.sh                                    # installs and uses Barcraft in Omarchy's hidden test session, on the latest release and on dev
 omarchy plugin validate .
 omarchy agent look plugin .

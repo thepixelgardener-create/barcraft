@@ -88,7 +88,4 @@ jobs:
         run: bash scripts/qmllint.sh
 
       - name: Run Qt Quick tests (offscreen)
-        env:
-          QT_QPA_PLATFORM: offscreen
-          QT_QUICK_BACKEND: software
-        run: /usr/lib/qt6/bin/qmltestrunner -input tests
+        run: bash tests/qt.sh

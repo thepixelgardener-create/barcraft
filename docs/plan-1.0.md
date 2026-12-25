@@ -153,11 +153,27 @@ Written 2026-12-25.
 - In the real shell, on both channels, by keyboard: Studio copies, pastes, saves, renames and deletes a skin. 0.99.1 stops at the paste.
 - By hand, on 4.6.3: names with umlauts, `&`, HTML and Chinese characters arrive unchanged. An empty clipboard, plain text, a picture, a typo and 40 KB of text leave the skin alone.
 
-### 14. Release
+### 14. The real Studio in the tests (done on `dev`, 2026-12-25)
+
+**Why.** Paste was broken from 0.9.3 to 0.99.1 because no test pressed the button in Qt, and nobody had tried every other control either.
+
+**Do**
+- `tests/qt.sh` runs the real engine and the real Studio in Qt's test runner. Files, the clipboard and Omarchy's commands are stand-ins ([tests/stand-ins](../tests/stand-ins)), so it also runs in CI. Anything QML complains about fails.
+- [tests/tst_studio.qml](../tests/tst_studio.qml) opens Studio in seven situations, such as one display with a skin of its own, and uses every control there: by keyboard, and with a mouse click. Each has to change something, and undo has to take it back.
+
+**What it turned up, all fixed**
+- **Glass blur** did nothing if the user had picked Glassy in Omarchy.
+- The gallery's keyboard cursor could end up behind the key hints.
+- Floating and Editorial stayed see-through after a blurred skin. Omarchy's bar keeps its `glassy` flag until it has measured a text color, and Barcraft skips that measurement under a skin. Trying the switch in the real shell showed it.
+
+**Tests**
+- The real-shell test compares the bar's color before and after a blurred skin, over a blue wallpaper, and checks that Omarchy standard is clear.
+
+### 15. Release
 
 - `CHANGELOG.md`, `manifest.json` and `SkinEngine.qml` say 0.99.5. The animated marketplace preview is already on `dev` and ships with it.
 - These all pass:
-  - the node tests, `scripts/qmllint.sh` and `qmltestrunner` offscreen
+  - the node tests, `scripts/qmllint.sh` and `tests/qt.sh`
   - `omarchy plugin validate .`
   - the real-shell test on stable and dev
 - Then merge to `main`, tag, and open a new marketplace verification issue. Every release needs its own.
@@ -195,6 +211,8 @@ All five were open on 2026-12-25.
 - [#13194](https://github.com/omacom/omarchy/pull/13194): widgets reach their own service under a replacement bar.
 - [#21626](https://github.com/omacom/omarchy/pull/21626): battery history in the power panel under a replacement bar.
 - [#19592](https://github.com/omacom/omarchy/pull/19592): an updated plugin runs its new code without a shell restart. Barcraft's notification then never shows.
+
+Also open, and not about bars: where KDE's icon library is installed, the shell can crash as it starts, because two of its threads look up app icons at once ([#16176](https://github.com/omacom/omarchy/issues/16176), [quickshell#1606](https://github.com/quickshell-mirror/quickshell/issues/1606)). On the test computer 5 of 20 starts of plain Omarchy 4.6.3 died, and none without the icon themes' cache files or without `QT_QPA_PLATFORMTHEME`. Barcraft looks up no such icons.
 
 Not reported yet:
 
