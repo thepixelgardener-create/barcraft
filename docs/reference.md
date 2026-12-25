@@ -90,6 +90,7 @@ node tests/background.test.js                          # Omarchy's Glassy with b
 node tests/leave.test.js                               # what goes back to Omarchy when another bar takes over
 ./scripts/qmllint.sh                                   # Qt 6 qmllint gate matching Omarchy's shell/.qmllint.ini
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input tests
+tests/real-shell.sh                                    # installs and uses Barcraft in Omarchy's hidden test session, on the latest release and on dev
 omarchy plugin validate .
 omarchy agent look plugin .
 scripts/sync-upstream.sh --check                       # check if Omarchy's bar changed since last sync

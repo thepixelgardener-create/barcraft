@@ -1,0 +1,326 @@
+#!/usr/bin/env bash
+# Barcraft in the real Omarchy shell: installs it, uses it, does what has
+# broken it before, and removes it again.
+#
+#   tests/real-shell.sh                 on Omarchy's latest release and on its
+#                                       development version
+#   tests/real-shell.sh stable          on one of them (stable or dev)
+#   tests/real-shell.sh <folder>        on an Omarchy source checkout
+#
+# Tests the working tree as it is. To test something else, name its git URL:
+#   BARCRAFT_URL=https://github.com/thepixelgardener-create/barcraft tests/real-shell.sh
+#
+# Runs in Omarchy's own test/headless, a hidden compositor with a temporary
+# home: nothing appears on the desktop and none of its settings are touched.
+# Omarchy's source is kept in ~/.cache/barcraft-tests and updated on each run.
+set -uo pipefail
+
+self=$(readlink -f "${BASH_SOURCE[0]}")
+repo=${self%/tests/*}
+id=thepixelgardener.barcraft
+
+# ---------------------------------------------------------------------------
+# Outside: gets Omarchy and a copy of Barcraft to install, and starts the test
+
+# Prints the folder of an Omarchy checkout for "stable", "dev" or a path.
+omarchy_checkout() {
+  local source=https://github.com/omacom/omarchy ref folder
+  case $1 in
+    stable) ref=$(git ls-remote --tags --refs "$source" | sed 's|.*refs/tags/||' | grep -E '^v[0-9]+(\.[0-9]+)+$' | sort -V | tail -1) ;;
+    dev) ref=quattro ;;
+    *) readlink -e "$1"; return ;;
+  esac
+  [[ -n $ref ]] || return 1
+  folder=${XDG_CACHE_HOME:-$HOME/.cache}/barcraft-tests/omarchy-$1
+  [[ -d $folder/.git ]] || { git init -q "$folder" && git -C "$folder" remote add origin "$source"; } || return 1
+  git -C "$folder" fetch -q --depth 1 origin "$ref" && git -C "$folder" checkout -q --force FETCH_HEAD || return 1
+  echo "$folder"
+}
+
+# The working tree, new files included, as a repo that can be installed from.
+snapshot() {
+  mkdir "$1" && git -C "$repo" ls-files -z --cached --others --exclude-standard |
+    while IFS= read -r -d '' file; do [[ -e $repo/$file ]] && printf '%s\0' "$file"; done |
+    tar -C "$repo" --null --files-from=- -cf - | tar -C "$1" -xf - &&
+    git -C "$1" init -q && git -C "$1" add -A &&
+    git -C "$1" -c user.name=test -c user.email=test@example.invalid commit -qm "Working tree"
+}
+
+if [[ ${1:-} != --inside ]]; then
+  for command in dbus-run-session git Hyprland jq node quickshell; do
+    command -v "$command" >/dev/null || { echo "real-shell.sh needs $command" >&2; exit 2; }
+  done
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  url=${BARCRAFT_URL:-}
+  if [[ -z $url ]]; then
+    snapshot "$work/barcraft" || { echo "Could not copy the working tree" >&2; exit 2; }
+    url=file://$work/barcraft
+  fi
+
+  (( $# )) || set -- stable dev
+  status=0
+  for target; do
+    checkout=$(omarchy_checkout "$target") || { echo "Could not get Omarchy $target" >&2; exit 2; }
+    [[ -x $checkout/test/headless ]] || { echo "No Omarchy source at $checkout" >&2; exit 2; }
+    echo "# Omarchy $target ($(git -C "$checkout" log -1 --format='%h, %cs' 2>/dev/null))"
+    # The test reports on 3. The session bus and the portals it starts write to
+    # the usual two, which only matters if the test never got going.
+    "$checkout/test/headless" dbus-run-session -- bash "$self" --inside "$checkout" "$url" \
+      3>&1 >"$work/session.log" 2>&1 || { status=1; grep -a '^test/headless: ' "$work/session.log"; }
+  done
+  exit $status
+fi
+
+# ---------------------------------------------------------------------------
+# Inside the hidden session: helpers
+
+exec >&3 2>&3 3>&-
+url=$3
+source "$2/test/shell.d/base-test.sh"
+setup_scratch_shell
+# Nothing here may change the machine's network, Bluetooth, screens or services.
+for command in bluetoothctl brightnessctl ddcutil loginctl nmcli omarchy-update-available systemctl; do
+  printf '#!/bin/bash\nexit 1\n' >"$SCRATCH_BIN/$command"
+  chmod +x "$SCRATCH_BIN/$command"
+done
+
+omarchy_home=$SCRATCH_HOME/.config/omarchy
+config=$omarchy_home/shell.json
+toml=$omarchy_home/shell.toml
+menu=$omarchy_home/extensions/omarchy-menu.jsonc
+hook=$omarchy_home/hooks/post-update.d/barcraft-sync
+keep=$SCRATCH_DIR/keep
+logs=$SCRATCH_DIR/all.log
+mkdir -p "$keep"
+failures=0
+missing=""
+
+check() { # what it shows, then the command that shows it
+  local what=$1
+  shift
+  missing=""
+  if "$@"; then
+    pass "$what"
+  else
+    printf 'not ok - %s\n' "$what"
+    [[ -z $missing ]] || echo "#   missing: $missing"
+    failures=$((failures + 1))
+  fi
+}
+
+# Tries a command until it succeeds, for up to <seconds>.
+within() {
+  local end=$((SECONDS + $1 + 1))
+  shift
+  until "$@"; do
+    (( SECONDS < end )) || return 1
+    sleep 0.1
+  done
+}
+
+# An Omarchy command, as someone would type it.
+run() { (scratch_exec "$@") >>"$SCRATCH_DIR/commands.log" 2>&1; }
+barcraft() { scratch_ipc barcraft "$@" 2>/dev/null; }
+
+# The widgets that show, a name per line. A second monitor lists them twice.
+widgets() { scratch_ipc shell debugBarGeometry 2>/dev/null | jq -r '.[] | select(.visible) | .id' 2>/dev/null | sort; }
+
+# Whether all of Omarchy's widgets show on <monitors>, and Barcraft's button
+# <buttons> times. More is fine: one that waits for the network may turn up
+# after the list was made.
+shows() {
+  local monitors=$1 buttons=$2 now expected="" i
+  now=$(widgets)
+  for (( i = 0; i < monitors; i++ )); do expected+=$stock$'\n'; done
+  missing=$(comm -23 <(printf '%s' "$expected" | sort) <(printf '%s\n' "$now") | paste -sd ' ')
+  [[ -z $missing && $(grep -cx "$id" <<<"$now") == "$buttons" ]]
+}
+
+# The same list, once it has stopped changing for a second.
+settled_widgets() {
+  local now="" last="" quiet=0
+  for _ in {1..200}; do
+    now=$(widgets)
+    if [[ -n $now && $now == "$last" ]]; then
+      (( ++quiet < 10 )) || break
+    else
+      quiet=0
+      last=$now
+    fi
+    sleep 0.1
+  done
+  echo "$now"
+}
+
+start() { start_scratch_shell; wait_scratch_shell; settled_widgets >/dev/null; }
+stop() { tr -d '\000' <"$SCRATCH_LOG" >>"$logs"; stop_scratch_shell; }
+
+# Saves a file the way many editors do: emptied first, then written.
+save_in_place() { cp "$1" "$keep/saving"; : >"$1"; sleep "${2:-0}"; cat "$keep/saving" >"$1"; }
+
+edit_config() { jq "$1" "$config" >"$config.new" && mv "$config.new" "$config"; }
+
+blur() { [[ -e $SCRATCH_HOME/.local/state/omarchy/toggles/hypr/bar-glassy.lua ]] && echo on || echo off; }
+
+# Everything Barcraft changes about Omarchy itself.
+changes() {
+  echo "background=$(jq -r '.bar.background // "none"' "$config")" \
+    "blur=$(blur)" \
+    "icons=$(grep -qs '# barcraft' "$toml" && echo larger || echo stock)" \
+    "menu=$(grep -qs barcraft "$menu" && echo extended || echo stock)" \
+    "hook=$([[ -e $hook ]] && echo yes || echo no)"
+}
+changed() { [[ $(changes) == "background=glassy blur=on icons=larger menu=extended hook=yes" ]]; }
+unchanged() {
+  [[ $(changes) == "background=none blur=off icons=stock menu=stock hook=no" ]] &&
+    cmp -s "$toml" "$keep/shell.toml" && cmp -s "$menu" "$keep/menu.jsonc"
+}
+
+wears_every_skin() {
+  local skin
+  for skin in $(node -p 'require(process.argv[1]).builtinSkins().map(s => s.id).join(" ")' "$omarchy_home/plugins/$id/SkinParser.js"); do
+    barcraft setSkin "$skin"
+    within 2 wears "$skin" || { echo "# $skin: wears $(barcraft current)"; return 1; }
+    sleep 0.3
+  done
+}
+wears() { [[ $(barcraft current) == "$1" ]]; }
+
+# The skin worn and the one saved, Omarchy's background, the one to return to,
+# and the blur.
+look() {
+  jq -r --arg worn "$(barcraft current)" --arg blur "$(blur)" \
+    '[$worn, .bar.barcraft.skin, .bar.background, .bar.barcraft.preBlurBackground // "-", $blur] | join(" ")' "$config"
+}
+
+# Whether that is <look>, and stays so: before a change is through, the old one
+# can look like the right one.
+rests_at() { [[ $(look) == "$1" ]] && sleep 0.6 && [[ $(look) == "$1" ]]; }
+
+keeps_up_with_quick_picks() {
+  local plain="floating floating none - off" blurred="frosted frosted glassy none on" gap
+  for gap in 0 0.05 0.1 0.2; do
+    barcraft setSkin frosted; sleep "$gap"; barcraft setSkin floating
+    within 5 rests_at "$plain" || { echo "#   to a plain skin after $gap s: $(look)"; return 1; }
+    barcraft setSkin frosted
+    within 5 rests_at "$blurred" || { echo "#   to a blurred skin: $(look)"; return 1; }
+    barcraft setSkin floating; sleep "$gap"; barcraft setSkin frosted
+    within 5 rests_at "$blurred" || { echo "#   to a blurred skin after $gap s: $(look)"; return 1; }
+    barcraft setSkin floating
+    within 5 rests_at "$plain" || { echo "#   to a plain skin: $(look)"; return 1; }
+  done
+}
+
+reports_healthy() {
+  local report
+  report=$(barcraft doctor)
+  grep -qE '^Widgets on the bar: [0-9]+, all loaded$' <<<"$report" || { sed 's/^/#   /' <<<"$report"; return 1; }
+}
+
+nothing_logged() {
+  # Rescans are how lost widgets come back, and the scanner says this of every
+  # installed plugin.
+  local lines
+  lines=$(grep -aE 'WARN|ERROR' "$logs" | grep -ai barcraft | grep -avE 'asking for a plugin rescan|quickshell\.qmlscanner')
+  [[ -z $lines ]] || { sort <<<"$lines" | uniq -c | head -20 | sed 's/^/#   /'; return 1; }
+}
+
+# ---------------------------------------------------------------------------
+# The test
+
+# Lines of the user's own, which have to survive.
+mkdir -p "${menu%/*}"
+printf '[launcher]\nwidth = 700\n' >"$toml"
+printf '// mine\n{\n  "tools.mine": { "label": "Mine", "action": "true" },\n}\n' >"$menu"
+cp "$toml" "$keep/shell.toml"
+cp "$menu" "$keep/menu.jsonc"
+
+start
+stock=$(settled_widgets)
+check "Omarchy's own bar shows its widgets ($(wc -l <<<"$stock"))" test -n "$stock"
+
+run omarchy-plugin-add "$url" --enable --yes
+check "installs, keeps every widget and adds its button" within 8 shows 1 1
+# Right after an install the shell still holds the widgets it loaded for the
+# last bar, and what can empty the bar doesn't show. A restart ends that.
+stop
+start
+check "shows them after a shell restart" within 5 shows 1 1
+check "the doctor finds every widget loaded" reports_healthy
+check "wears every skin" wears_every_skin
+
+for pause in 0 0.1 1; do
+  save_in_place "$config" "$pause"
+  sleep 0.5
+  check "gets its widgets back when shell.json is saved in place (empty for $pause s)" within 6 shows 1 1
+done
+
+hyprctl output create headless >/dev/null 2>&1
+check "shows them on a second monitor" within 8 shows 2 2
+save_in_place "$config"
+sleep 0.5
+check "gets them back on both" within 6 shows 2 2
+hyprctl output remove "$(hyprctl -j monitors | jq -r '.[-1].name')" >/dev/null 2>&1
+check "keeps them when that monitor goes" within 8 shows 1 1
+
+run omarchy-bar use omarchy.bar
+check "hands over to Omarchy's bar" within 8 shows 1 0
+run omarchy-bar use "$id"
+check "and takes over again" within 8 shows 1 1
+
+run omarchy-plugin-clone omarchy.bar
+other=$(find "$omarchy_home/plugins" -mindepth 1 -maxdepth 1 ! -name "$id" -printf '%f\n' | head -1)
+run omarchy-bar use "$other"
+stop
+start
+run omarchy-bar use "$id"
+sleep 0.5
+check "takes over from another replacement bar after a start" within 8 shows 1 1
+run omarchy-plugin-remove --yes "$other"
+
+background() { [[ $(jq -r '.bar.background // "none"' "$config") == "$1" ]]; }
+barcraft setSkin frosted
+check "a blurred skin turns on Omarchy's Glassy" within 6 background glassy
+barcraft setSkin floating
+check "a plain one turns it off again" within 6 background none
+sleep 2
+run omarchy-bar background glassy
+sleep 2
+stop
+start
+sleep 3
+check "a Glassy the user picks stays through a restart" background glassy
+run omarchy-bar background none
+sleep 1
+check "skins picked quickly one after the other end up right" keeps_up_with_quick_picks
+
+mkdir -p "$omarchy_home/bar/skins"
+printf '[bar-skin]\nformat = 1\nname = "Big Glass"\npreset = "frosted"\nicon-scale = 1.30\n' >"$omarchy_home/bar/skins/big-glass.toml"
+sleep 1
+barcraft setSkin big-glass
+sleep 1
+edit_config '.bar.barcraft.omarchyMenu = true | .bar.barcraft.updateCheck = true'
+check "a glass skin with bigger icons, the menu entries and the update check reach Omarchy" within 10 changed
+save_in_place "$config"
+sleep 5
+check "stay when shell.json is saved in place" changed
+stop
+start
+sleep 3
+check "stay through a shell restart" changed
+run omarchy-bar use omarchy.bar
+check "are gone on Omarchy's bar, and the user's own lines still there" within 8 unchanged
+run omarchy-bar use "$id"
+check "and come back with Barcraft" within 10 changed
+
+run omarchy-plugin-remove --yes "$id"
+check "uninstalling takes them out again" within 8 unchanged
+check "leaves Omarchy's bar with its widgets" within 8 shows 1 0
+check "and no plugin folder" test ! -e "$omarchy_home/plugins/$id"
+run omarchy-plugin-add "$url" --enable --yes
+check "installing again brings back the skin" within 8 wears big-glass
+stop
+
+check "logs no warnings of its own" nothing_logged
+(( failures == 0 )) || { echo "# $failures failed"; tail -5 "$SCRATCH_DIR/commands.log" | sed 's/^/#   /'; exit 1; }

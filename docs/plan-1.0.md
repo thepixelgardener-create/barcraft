@@ -67,17 +67,34 @@ Written 2026-12-25.
 - In the real shell, on both channels, `hideAll` closes the same panels as on Omarchy's bar, and Studio too. On dev, `listOpenablePanels` gives the same list plus Barcraft.
 - Dev lines popups up with the end of the bar (`popoutAlignOf`). On floating and compact bars they look better under their icon, so that waits for the notch layout after 1.0.
 
-### 6. The real-shell test in the repo (medium)
+### 6. The real-shell test in the repo (done on `dev`, 2026-12-25)
 
 **Why.** Every problem above was invisible to the unit tests.
 
-**Do.** A script around Omarchy's own `test/headless` that installs Barcraft like a user would, switches bars, saves `shell.json` in place, and uninstalls, on stable and dev. It must restart the shell after installing: right after an install the in-place save does no harm, and the test would prove nothing.
+**Do**
+- [tests/real-shell.sh](../tests/real-shell.sh) installs Barcraft like a user would, in Omarchy's own hidden `test/headless` session, on the latest release and on the current dev version. It wears every skin, saves `shell.json` in place, adds a second monitor, switches bars, restarts the shell and uninstalls.
+- It needs a desktop with Omarchy's packages, so it runs by hand and not in CI.
 
-### 7. A stability promise (small)
+**Tests**
+- 28 of 28 checks pass on both. The released 0.99.1 fails 12 or 13 of them, for the problems in this plan.
+
+### 7. Skins picked quickly (done on `dev`, 2026-12-25)
+
+**Why.** Picking a plain skin within about 50 ms of a blurred one left the bar blurred and lost the background from before. With a disk 40 ms slower, 11 of 16 quick changes went wrong, and twice the skin just picked was undone. Barcraft and `omarchy-bar background` each rewrite all of `shell.json`.
+
+**Do**
+- One waits for the other: Barcraft saves first, Omarchy's command starts once the file holds that save, and Barcraft saves again once the shell shows the new background.
+- A change that failed or that the shell missed is asked for again, three times in all.
+
+**Tests**
+- `tests/background.test.js` runs the engine's real functions against a model of the shell's file handling, in thousands of timings. The same model gets most of them wrong with 0.99.1.
+- In the real shell, on both channels, also with a slow disk and with five sessions at once: 500 quick changes, all right.
+
+### 8. A stability promise (small)
 
 Write down what 1.x keeps: the skin format, the preset names and the `omarchy-shell barcraft` commands. Add a test that fails when one of them disappears.
 
-### 8. Release text (small)
+### 9. Release text (small)
 
 - `preview.webp` still says "9 built-in skins". There are 27.
 - Shorten the description in `manifest.json`.
@@ -85,7 +102,7 @@ Write down what 1.x keeps: the skin format, the preset names and the `omarchy-sh
 - `docs/reference.md`: `omarchy bar defaults` resets the settings, not `omarchy bar reset`.
 - German: "Aussehen" instead of "Darstellung" in the menu hint, "Motiv mit Theme einfärben" instead of "Kunst im Theme einfärben", and check the three uses of "geteilt".
 
-### 9. Release
+### 10. Release
 
 - `CHANGELOG.md` and `manifest.json` say 0.99.5. The animated marketplace preview is already on `dev` and ships with it.
 - These all pass:
@@ -133,7 +150,11 @@ All four were open on 2026-12-25.
 - [#13194](https://github.com/omacom/omarchy/pull/13194): widgets reach their own service under a replacement bar.
 - [#21626](https://github.com/omacom/omarchy/pull/21626): battery history in the power panel under a replacement bar.
 
+Not reported yet:
+
+- `omarchy-bar background glassy` sometimes fails on 4.6.3 and puts the old background back. It creates the blur's file at the same moment as the `omarchy-bar sync-glass` that the bar starts, and `cp` then stops with "File exists". It happened 9 times in about 1,300 changes to Glassy, mostly on a busy machine. Counting a file that is there after all as success would fix it. Barcraft avoids it since 0.99.5, but Omarchy's own bar can still run into it.
+
 ## Your decisions
 
-1. **Upstream comments.** Post our test results on the four PRs? They are public, so they need your OK.
+1. **Upstream comments.** Post our test results on the four PRs, and report the failing `omarchy-bar background glassy`? Both are public, so they need your OK.
 2. **The outside test.** Who tries installing, sharing and uninstalling before 1.0?
