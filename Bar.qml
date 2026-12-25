@@ -793,6 +793,7 @@ Item {
     transparent: root.transparent
     vertical: root.vertical
     findPanelWidgetFn: function(id) { return root.findPanelWidget(id) }
+    widgetHosts: root.widgetHosts
   }
   readonly property var skin: barcraftHost.engine
   // The engine by a name no SkinLook property shadows.
@@ -3467,6 +3468,10 @@ Item {
     readonly property bool qmlCustom: customType === "qml"
     readonly property bool commandCustom: customType === "command"
     readonly property bool registered: registryComponent !== null
+    // Barcraft: Omarchy lists the widget but handed over no component for it.
+    readonly property bool componentMissing: placed && !customType && !registered
+      && !!root.barWidgetRegistry.widgets[root.canonicalWidgetId(moduleName)]
+    onComponentMissingChanged: barcraftHost.checkWidgets()
     readonly property var activeItem: {
       if (registered) return registryLoader.item
       if (qmlCustom) return qmlLoader.item

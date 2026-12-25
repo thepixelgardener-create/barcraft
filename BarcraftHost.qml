@@ -23,6 +23,8 @@ Item {
   property bool vertical: false
   // Callback: (pluginId) => panel widget item or null.
   property var findPanelWidgetFn: null
+  // The bar's widgets, for WidgetRepair.
+  property alias widgetHosts: repair.hosts
 
   readonly property alias engine: skin
   // Bumped to peek an auto-hidden bar out on every screen for a moment.
@@ -105,6 +107,14 @@ Item {
       if (toplevel && toplevel.workspace && toplevel.workspace.id === workspaceId) return true
     }
     return false
+  }
+
+  // Called by a widget whose component went missing or arrived.
+  function checkWidgets() { repair.schedule() }
+
+  WidgetRepair {
+    id: repair
+    rescanFn: function() { skin.runCommand(["omarchy-shell", "-q", "shell", "rescanPlugins"]) }
   }
 
   SkinEngine {
