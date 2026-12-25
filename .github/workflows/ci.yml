@@ -56,7 +56,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends acl
 
-      - name: Run BarModel, SkinParser, SkinStore, background, uninstall & security tests
+      - name: Run BarModel, SkinParser, SkinStore, background, uninstall, promise & security tests
         run: |
           node tests/security.test.js
           node tests/barmodel.test.js
@@ -64,6 +64,7 @@ jobs:
           node tests/skinstore.test.js
           node tests/background.test.js
           node tests/leave.test.js
+          node tests/promise.test.js
 
       - name: Install Qt 6 test dependencies
         run: |

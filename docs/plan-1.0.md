@@ -90,9 +90,10 @@ Written 2026-12-25.
 - `tests/background.test.js` runs the engine's real functions against a model of the shell's file handling, in thousands of timings. The same model gets most of them wrong with 0.99.1.
 - In the real shell, on both channels, also with a slow disk and with five sessions at once: 500 quick changes, all right.
 
-### 8. A stability promise (small)
+### 8. A stability promise (done on `dev`, 2026-12-25)
 
-Write down what 1.x keeps: the skin format, the preset names and the `omarchy-shell barcraft` commands. Add a test that fails when one of them disappears.
+- [What 1.x keeps](reference.md#what-1x-keeps): the skin format with its keys, values and ranges, the names of the built-in skins, the `omarchy-shell barcraft` commands and the settings.
+- `tests/promise.test.js` holds the lists and fails when something on them breaks.
 
 ### 9. Release text (small)
 

@@ -31,16 +31,30 @@ CLI / IPC commands:
 omarchy-shell shell toggle thepixelgardener.barcraft   # open/close the Studio
 omarchy-shell barcraft studio layout                   # skins, colors, layout, effects, behavior
 # The original names presets, geometry and surface also work.
-omarchy-shell barcraft restoreButton                   # put the Studio button back on the bar if removed
+omarchy-shell barcraft restoreButton                   # put the Studio button back on the bar if removed; prints restored, present or error
 omarchy-shell barcraft reveal                          # peek an auto-hidden bar out
-omarchy-shell barcraft next                            # cycle Standard, theme, Essentials and saved skins
+omarchy-shell barcraft next                            # cycle Standard, theme, Essentials and saved skins; prints the new one's name
 omarchy-shell barcraft setSkin statusline              # any skin id, "standard" or "theme"
 omarchy-shell barcraft toggleStandard                  # Omarchy's own bar look on/off
 omarchy-shell barcraft toggleAutoHide
 omarchy-shell barcraft followTheme
-omarchy-shell barcraft current                         # skin id, "standard", "theme" or "draft"
+omarchy-shell barcraft current                         # prints the skin id, "standard", "theme" or "draft"
 omarchy-shell barcraft doctor                          # health report, with widgets that didn't load or miss a service
+omarchy-shell barcraft ping                            # prints ok while Barcraft is the bar
 ```
+
+---
+
+## What 1.x keeps
+
+From 1.0.0 on, these only change in a 2.0:
+
+- **Skins.** A skin or theme skin that loads in 1.0 loads in every 1.x and means the same: `format = 1` with every key, value and range in the [TOML reference](skins.md#complete-bar-skin-toml-reference). New keys come with a higher `format`, so an older Barcraft still takes what it knows.
+- **Names.** The 27 built-in skins keep their ids, in `preset = "islands"` as well as in `setSkin islands`. Their looks may be refined.
+- **Commands.** Every `omarchy-shell barcraft` command above keeps its name, its argument and what it prints. Only the `doctor` report is meant for people and may change.
+- **Your setup.** Updates keep the skins in `~/.config/omarchy/bar/skins/` and the settings in `bar.barcraft`.
+
+`tests/promise.test.js` fails when one of these breaks.
 
 ---
 
@@ -48,7 +62,7 @@ omarchy-shell barcraft doctor                          # health report, with wid
 
 | Omarchy foundation | Barcraft |
 | --- | --- |
-| Feature settings in `shell.json` | `bar.barcraft`, beside `position`, `background` and `layout`; written via `mutateShellConfig`, so `omarchy bar reset` resets it too |
+| Feature settings in `shell.json` | `bar.barcraft`, beside `position`, `background` and `layout`; written via `mutateShellConfig`, so `omarchy bar defaults` resets it too |
 | User bar files in `~/.config/omarchy/bar/` | Saved skins in `~/.config/omarchy/bar/skins/` |
 | Theme tokens in `shell.toml` / `shell.<section>.toml` | A theme ships its skin as `[bar-skin]` in `shell.toml` or `shell.bar-skin.toml` |
 | `[bar]` icon tokens in `~/.config/omarchy/shell.toml` | Icon scale writes `[bar]` tokens marked `# barcraft`, never overwriting user lines |
@@ -88,6 +102,7 @@ node tests/skinparser.test.js                          # parser, diagnostics, TO
 node tests/skinstore.test.js                           # atomic file I/O, race-safe writes and removals, guarded deletes, rename rollback, slow-save guards
 node tests/background.test.js                          # Omarchy's Glassy with blurred skins, picked in any rhythm and saved to slow disks
 node tests/leave.test.js                               # what goes back to Omarchy when another bar takes over
+node tests/promise.test.js                             # what every 1.x keeps: skin format, names, commands, settings
 ./scripts/qmllint.sh                                   # Qt 6 qmllint gate matching Omarchy's shell/.qmllint.ini
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input tests
 tests/real-shell.sh                                    # installs and uses Barcraft in Omarchy's hidden test session, on the latest release and on dev

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - The [animated marketplace preview](preview.gif) shows the same widgets in four skins — Tokyo Night, Last Horizon, Jade Horse and Gargantuan.
+- The reference says [what 1.x keeps](docs/reference.md#what-1x-keeps): the skin format, the names of the built-in skins, the `omarchy-shell barcraft` commands and your settings.
 - `omarchy-shell barcraft doctor` names widgets that didn't load, and widgets that may miss data because Omarchy keeps a background service to its own bar. The README explains that limit and links the fixes proposed to Omarchy.
 
 ### Changed
