@@ -1779,8 +1779,9 @@ Item {
   function openIssues() { integrations.openIssues() }
   function openShareSkins() { integrations.openShareSkins() }
 
-  // A plain-text health report: `omarchy-shell barcraft doctor`.
-  function doctor() {
+  // A plain-text health report: `omarchy-shell barcraft doctor`. The lines
+  // about the bar's widgets come from the bar.
+  function doctor(widgetLines) {
     var layout = barConfig && barConfig.layout ? barConfig.layout : {}
     var placed = false
     for (var section in layout) {
@@ -1819,7 +1820,7 @@ Item {
       "Omarchy menu entries: " + (prefs.omarchyMenu ? "on" : "off") + ", update check hook: " + (prefs.updateCheck ? "on" : "off"),
       "Plugin folder: " + pluginDir,
       "Omarchy bar base: scripts/sync-upstream.sh --check tells whether Omarchy's bar moved"
-    ]
+    ].concat(widgetLines || [])
     var diagLines = []
     if (themeSkinInspection) {
       for (var te = 0; te < themeSkinInspection.errors.length; te++) {

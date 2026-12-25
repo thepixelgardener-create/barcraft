@@ -49,13 +49,16 @@ Written 2026-12-25.
 - README and [docs/skins.md](skins.md) recommend `shell.bar-skin.toml` only, and mention `shell.toml` for themes that already ship a full one.
 - They say to leave `'` and `"` out of the name and description, because Omarchy's shell skips such a line. All 27 skins otherwise arrive unchanged through a theme on both channels.
 
-### 4. Say plainly what doesn't work (small)
+### 4. Say plainly what doesn't work (done on `dev`, 2026-12-25)
 
-**Why.** Under any replacement bar, widgets that ask for their plugin's background service get nothing. 15 of the 40 most-copied bar widgets do that. Omarchy's own power panel also shows no battery history. The README covers the first in one line.
+**Why.** Under any replacement bar, widgets that ask for their plugin's background service get nothing. 15 of the 40 most-copied bar widgets ask, and some of them have a fallback. Omarchy's own power panel shows no battery history and its agents panel no local models. The README covered the first in one line.
 
 **Do**
-- README: both limits, with the upstream PRs that lift them.
-- `doctor`: name the widgets on the bar that are affected, if Omarchy's plugin list allows it, and any widget the repair gave up on.
+- The README names the limits, with the upstream PRs that would lift them.
+- `doctor` names the affected widgets on the bar, and any widget that didn't load. It asks Omarchy for the service each time, so a line disappears by itself once Omarchy hands the service over.
+
+**Tests**
+- In the real shell, on both channels, with a widget that brings its own service: the service is there on Omarchy's bar, missing on Barcraft, and `doctor` says so. Without affected widgets the report stays quiet.
 
 ### 5. Small Omarchy sync (small)
 

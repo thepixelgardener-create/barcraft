@@ -109,6 +109,58 @@ Item {
     return false
   }
 
+  // Every widget on the bar once, for the doctor report.
+  function widgetRows() {
+    var rows = []
+    var seen = {}
+    for (var i = 0; i < repair.hosts.length; i++) {
+      var widget = repair.hosts[i]
+      if (!widget || !widget.placed || seen[widget.moduleName]) continue
+      seen[widget.moduleName] = true
+      rows.push({
+        id: widget.moduleName,
+        loaded: widget.registered || widget.customType !== "",
+        unreachable: host.unreachableService(widget)
+      })
+    }
+    return rows
+  }
+
+  // The service a widget asks its bar for and doesn't get, or "". Asked of
+  // Omarchy each time, so the answer changes with it.
+  function unreachableService(widget) {
+    var item = widget.registered ? widget.activeItem : null
+    if (!item) return ""
+    if (widget.firstParty) {
+      var service = BarcraftLayout.panelService(widget.moduleName)
+      if (!service || item.batteryPresent === false || !host.shell) return ""
+      return host.shell.firstPartyServiceFor(service) ? "" : service
+    }
+    var api = item.bar ? item.bar.shell : null
+    if (!api || typeof api.serviceFor !== "function" || api.serviceFor(widget.moduleName)) return ""
+    return host.bringsService(widget.registryMetadata) ? widget.moduleName : ""
+  }
+
+  function bringsService(metadata) {
+    if (!metadata || !metadata.sourceDir) return false
+    widgetManifestFile.path = metadata.sourceDir + "/manifest.json"
+    widgetManifestFile.reload()
+    try {
+      var kinds = JSON.parse(widgetManifestFile.text()).kinds
+      return Array.isArray(kinds) && kinds.indexOf("service") !== -1
+    } catch (e) {
+      return false
+    }
+  }
+
+  FileView {
+    id: widgetManifestFile
+    preload: false
+    blockAllReads: true
+    watchChanges: false
+    printErrors: false
+  }
+
   // Called by a widget whose component went missing or arrived.
   function checkWidgets() { repair.schedule() }
 
@@ -134,7 +186,7 @@ Item {
     function ping(): string { return "ok" }
     // The id the bar wears: a skin id, "standard", "theme" or "draft".
     function current(): string { return skin.currentId() }
-    function doctor(): string { return skin.doctor() }
+    function doctor(): string { return skin.doctor(BarcraftLayout.widgetReport(host.widgetRows())) }
     function reveal(): void { host.revealSerial++ }
     // Open the Studio on a tab: skins, colors, layout, effects, behavior.
     function studio(tab: string): void {

@@ -127,10 +127,45 @@ function fittedLength(room, percent, start, end, before, after, gap) {
   return Math.min(room, Math.max(requested, Math.ceil(minimum)))
 }
 
+// Omarchy keeps some background services to its own bar. On a replacement bar
+// these panels of Omarchy's go without one, and so does every third-party
+// widget whose plugin brings its own service along.
+var PANEL_SERVICES = {
+  "omarchy.power": "omarchy.battery",
+  "omarchy.agents": "omarchy.local-models"
+}
+
+function panelService(widgetId) {
+  return Object.prototype.hasOwnProperty.call(PANEL_SERVICES, widgetId) ? PANEL_SERVICES[widgetId] : ""
+}
+
+function withoutService(service) {
+  if (service === "omarchy.battery") return "no battery history (omacom/omarchy#21626)"
+  if (service === "omarchy.local-models") return "no local models"
+  return "can't reach its background service and may miss data (omacom/omarchy#13194)"
+}
+
+// The doctor's lines about the widgets on the bar. Each one is { id, loaded,
+// unreachable }: whether it loaded, and the service it can't reach, or "".
+function widgetReport(widgets) {
+  var lost = []
+  var limits = []
+  for (var i = 0; i < widgets.length; i++) {
+    var widget = widgets[i]
+    if (!widget.loaded) lost.push(widget.id)
+    else if (widget.unreachable) limits.push("  " + widget.id + ": " + withoutService(widget.unreachable))
+  }
+  var lines = ["Widgets on the bar: " + widgets.length + (lost.length ? ", not loaded: " + lost.join(", ") : ", all loaded")]
+  if (limits.length) lines.push("Only complete on Omarchy's own bar:")
+  return lines.concat(limits)
+}
+
 if (typeof module !== "undefined") {
   module.exports = {
     fittedLength: fittedLength,
+    panelService: panelService,
     placeStudioButton: placeStudioButton,
-    studioButtonPlacement: studioButtonPlacement
+    studioButtonPlacement: studioButtonPlacement,
+    widgetReport: widgetReport
   }
 }

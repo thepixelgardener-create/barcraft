@@ -281,4 +281,24 @@ test("compact bars fit asymmetric center widgets without exceeding the screen", 
   assert.strictEqual(L.fittedLength(640, 68, 318, 296, 50, 119, 8), 640)
 })
 
+test("the doctor names widgets that didn't load, and ones a replacement bar limits", () => {
+  const ok = id => ({ id, loaded: true, unreachable: "" })
+  assert.deepStrictEqual(L.widgetReport([ok("omarchy.clock"), ok("omarchy.power")]), ["Widgets on the bar: 2, all loaded"])
+  assert.deepStrictEqual(L.widgetReport([
+    ok("omarchy.clock"),
+    { id: "omarchy.power", loaded: true, unreachable: L.panelService("omarchy.power") },
+    { id: "omarchy.agents", loaded: true, unreachable: L.panelService("omarchy.agents") },
+    { id: "acme.gone", loaded: false, unreachable: "" },
+    { id: "acme.live", loaded: true, unreachable: "acme.live" }
+  ]), [
+    "Widgets on the bar: 5, not loaded: acme.gone",
+    "Only complete on Omarchy's own bar:",
+    "  omarchy.power: no battery history (omacom/omarchy#21626)",
+    "  omarchy.agents: no local models",
+    "  acme.live: can't reach its background service and may miss data (omacom/omarchy#13194)"
+  ])
+  assert.strictEqual(L.panelService("omarchy.clock"), "")
+  assert.strictEqual(L.panelService("constructor"), "")
+})
+
 console.log("BarModel: " + passed + " tests passed")

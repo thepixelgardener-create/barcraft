@@ -39,7 +39,7 @@ Click the **Barcraft** button on the right of your bar to open Studio. If you re
 <details>
 <summary><strong>Update, check the installation or switch back to Omarchy</strong></summary>
 
-Update a GitHub installation, then check the active skin, monitor assignments and saved-skin folder.
+Update a GitHub installation, then check the active skin, monitor assignments, widgets and saved-skin folder.
 
 ```bash
 omarchy plugin update thepixelgardener.barcraft
@@ -111,7 +111,8 @@ Don’t create a `shell.toml` for it: Omarchy would use that file instead of the
 Tested on Omarchy 4.6 (`4.6.0.r8743` and `4.6.0.r9000`), Quickshell 0.3.2, Qt 6.12.1 and Hyprland 0.57.2.
 
 - **Widgets and layout** — Barcraft uses Omarchy’s `bar.layout` in `shell.json`. Built-in widgets, the tray drawer and external layout editors work across all four screen edges.
-- **Third-party widgets** — Standalone, IPC, command and popup widgets work on replacement bars. Widgets that need their plugin’s background service through `bar.shell` require the stock `omarchy.bar`.
+- **Third-party widgets** — Standalone, IPC, command and popup widgets work on replacement bars.
+- **What only Omarchy’s own bar can do** — Omarchy doesn’t give a replacement bar every background service, so a widget that asks for one may miss data. About a third of the marketplace’s most-copied bar widgets ask, and some of them have a fallback. Omarchy’s power panel shows no battery history and its agents panel no local models. Fixes for [widgets](https://github.com/omacom/omarchy/pull/13194) and [battery history](https://github.com/omacom/omarchy/pull/21626) are waiting at Omarchy. `omarchy-shell barcraft doctor` names the affected widgets on your bar.
 - **Shared settings** — Icon scale and the optional menu integration use guarded edits to `shell.toml` and `omarchy-menu.jsonc`. If the filesystem lacks atomic exchange, Barcraft leaves those files alone. Its lines go again when you switch bars or uninstall. [See every file Barcraft writes](docs/reference.md#what-barcraft-writes).
 
 <details>

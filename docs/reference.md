@@ -39,7 +39,7 @@ omarchy-shell barcraft toggleStandard                  # Omarchy's own bar look 
 omarchy-shell barcraft toggleAutoHide
 omarchy-shell barcraft followTheme
 omarchy-shell barcraft current                         # skin id, "standard", "theme" or "draft"
-omarchy-shell barcraft doctor                          # health report
+omarchy-shell barcraft doctor                          # health report, with widgets that didn't load or miss a service
 ```
 
 ---
@@ -83,7 +83,7 @@ Switching bars and `omarchy plugin remove` both put Omarchy's own look back. Bar
 
 ```bash
 node tests/security.test.js                            # plain text, shared tooltip and OSD, menu actions, update limits
-node tests/barmodel.test.js                            # fullscreen input model and first-run Studio button placement
+node tests/barmodel.test.js                            # fullscreen input model, first-run Studio button placement, widget report
 node tests/skinparser.test.js                          # parser, diagnostics, TOML, shell.json state, menu block, icon tokens, blur sync
 node tests/skinstore.test.js                           # atomic file I/O, race-safe writes and removals, guarded deletes, rename rollback, slow-save guards
 node tests/leave.test.js                               # what goes back to Omarchy when another bar takes over
@@ -106,7 +106,7 @@ scripts/sync-upstream.sh                               # 3-way merge Omarchy's b
 | --- | --- |
 | [`SkinParser.js`](../SkinParser.js) | TOML subset, diagnostics, validation, built-in skins, theme palette parsing, `shell.json` state |
 | [`OmarchyFiles.js`](../OmarchyFiles.js) | Verified file I/O & scanner scripts, `shell.toml` icon tokens, `omarchy-menu.jsonc` block, hook digests, clean-up when another bar takes over, semver |
-| [`BarcraftLayout.js`](../BarcraftLayout.js) | First-run Studio button placement & `restoreButton` layout helpers (keeps `BarModel.js` zero-diff from upstream) |
+| [`BarcraftLayout.js`](../BarcraftLayout.js) | First-run Studio button placement & `restoreButton` layout helpers, and the doctor's lines about the bar's widgets (keeps `BarModel.js` zero-diff from upstream) |
 | [`SkinStore.qml`](../SkinStore.qml) | Verified atomic file I/O, saved-skin scanning, and `setpriv --pdeathsig` `inotifywait` directory watching |
 | [`SkinEngine.qml`](../SkinEngine.qml), [`BarcraftIntegrations.qml`](../BarcraftIntegrations.qml) | State, per-monitor drafts & saving, live previews, Clear-Bar-safe blur sync, clipboard, doctor, menu/hook/icon/update integrations |
 | [`SkinLook.qml`](../SkinLook.qml) | Resolved colors & geometry (`"auto"` included) per bar surface and thumbnail |
