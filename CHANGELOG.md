@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Eight new skins, which makes 35.
+  - Essentials: **Tiles** wears the border of your windows, **Keycaps** has raised islands like the keys of a keyboard, **Vivid** is in your accent color, and **Dusk** fades from the theme's selection color into its background.
+  - Omarchy signatures: **Nord** with northern lights over snowy peaks, **Everforest** with a cabin between misty pines, **Catppuccin** with a cat and its ball of yarn, and **Rose Pine** with a rose and pine sprigs on cream paper.
 - The [animated marketplace preview](preview.gif) shows the same widgets in four skins — Tokyo Night, Last Horizon, Jade Horse and Gargantuan.
 - The reference says [what 1.x keeps](docs/reference.md#what-1x-keeps): the skin format, the names of the built-in skins, the `omarchy-shell barcraft` commands and your settings.
 - Undo and redo for every change to a skin: picking one, each setting, **Paste**, **Reset** and Omarchy standard, on every display. Press `Ctrl+Z` and `Ctrl+Shift+Z` in Studio, click the arrows beside the tabs, or run `omarchy-shell barcraft undo` and `redo`. Picking another skin no longer loses unsaved edits. This replaces **Undo paste**.
@@ -20,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The gallery in Studio is all pictures. A tile shows the name of its skin when you point at it or reach it by keyboard, and the chosen skin has a frame in the accent color.
 - Omarchy looks the way it did before when you switch to another bar or uninstall Barcraft. The background from before a blurred skin comes back, and Barcraft's icon sizes, menu entries and update hook go. They return when Barcraft does. Saved skins and settings stay. Uninstalling is now a single command, `omarchy plugin remove thepixelgardener.barcraft`.
 - The theme guide recommends `shell.bar-skin.toml` only. It used to offer a `[bar-skin]` section in `shell.toml` first, but Omarchy stops generating shell colors for a theme that brings its own `shell.toml`. Themes that already ship a full one can keep the section there.
 - Retro 82 has a design of its own, a navy cassette with its tape running between two reels, in the colors of Omarchy's theme of that name. It used to be a plain charcoal strip.
@@ -37,10 +41,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A skin picked with a command or shortcut right after the bar starts stays. For almost half a second the saved settings weren't read yet, and then replaced it.
 - The blur of a skin always turns on. On Omarchy 4.6.3 the bar and `omarchy-bar background glassy` turn it on at the same moment, and now and then that made the command fail and undo the change.
 - Deleting a saved skin leaves the displays that wear it as they are. Each keeps the look as unsaved edits, as the main skin already did, instead of switching to the main skin.
+- Right after installing, a built-in skin you pick stays on although a saved skin has the same name. The first shell restart used to switch to the saved one.
 - Letting go of a slider where you picked it up no longer counts as an edit.
 - **Auto-hide** turns on at the first press while Omarchy standard is on. If the skin under it hides too, the first press used to show the skin with auto-hide off.
 - When a skin file changes just as you save over it, Studio asks again and remembers the name. The second **Save** used to write a new file named after the skin you started from.
-- Gallery tiles show the frame of a signature along its whole length, and the scrollbar no longer covers their right edge.
+- Studio stays where it opened. It used to move along with its button, which every skin puts in a slightly different place, so pointing at one skin could preview the one beside it.
+- Studio and the panels of other plugins keep the same distance from a floating bar as Omarchy's own panels. They used to touch it.
+- The line under the button of an open panel also shows on a bar in the accent color.
+- Gallery tiles show the frame of a signature along its whole length, islands no longer overlap in them, and the scrollbar no longer covers their right edge.
 - German: the hint for the Omarchy menu names the place it really has there, **Aussehen → Menüleiste**, and several texts are clearer.
 
 ## [0.99.1] - 2026-12-13

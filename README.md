@@ -4,7 +4,7 @@
 </h1>
 
 <p align="center">
-  <strong>27 skins for Omarchy. Keep your widgets, shortcuts and layout.</strong><br>
+  <strong>35 skins for Omarchy. Keep your widgets, shortcuts and layout.</strong><br>
   Preview changes live, design your own bar and choose a different look for each monitor.
 </p>
 
@@ -22,9 +22,9 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-![Twelve Barcraft skins on the same widget layout, including Tokyo Night, Last Horizon, Jade Horse, Liquid and Matrix](assets/skins-showcase.webp)
+![Sixteen Barcraft skins on the same widgets, among them Tokyo Night, Catppuccin, Nord, Rose Pine, Liquid and Matrix](assets/skins-showcase.webp)
 
-**New in [0.99.5](CHANGELOG.md)** — `Ctrl+Z` takes back any change to a skin. The bar gets its widgets back by itself when Omarchy empties it. Switching to another bar or uninstalling leaves Omarchy the way it was.
+**New in [0.99.5](CHANGELOG.md)** — Eight more skins, among them Nord, Catppuccin and Rose Pine. `Ctrl+Z` takes back any change to a skin. The bar gets its widgets back by itself when Omarchy empties it. Switching to another bar or uninstalling leaves Omarchy the way it was.
 
 ## Install
 
@@ -67,8 +67,8 @@ Hover over a skin or move with the arrow keys or `hjkl` to preview it on your ba
 
 | Full skin | Artwork only |
 | --- | --- |
-| Choose from 8 Essentials, 16 Omarchy signatures and 3 Wild Craft designs. | Keep your current layout and apply just the artwork. Choose **Clean** to remove it. |
-| ![Full skin gallery with Liquid selected](assets/studio-skins.webp) | ![Artwork gallery with Clean and the 19 illustrated designs](assets/studio-artwork.webp) |
+| Choose from 12 Essentials, 20 Omarchy signatures and 3 Wild Craft designs. A tile shows its name when you point at it. | Keep your current layout and apply just the artwork. Choose **Clean** to remove it. |
+| ![Full skin gallery with Liquid selected and Catppuccin previewed](assets/studio-skins.webp) | ![Artwork gallery with Clean and the 23 illustrated designs](assets/studio-artwork.webp) |
 
 **Right-click** the Barcraft button to cycle through Omarchy standard, your theme’s skin when available, Essentials and your saved skins. The full gallery stays in Studio.
 

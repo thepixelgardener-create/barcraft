@@ -8,7 +8,7 @@ Written 2026-12-25.
 - On 2026-12-25 Barcraft ran in hidden sessions of the real shell, on Omarchy 4.6.3 (stable) and on the current dev version (r9637). Installing, all 27 skins, `omarchy bar set`, shell restarts and switching to the stock bar and back all work on both.
 - The same sessions turned up three problems: the bar can lose its widgets, uninstalling leaves things behind, and one option in the theme guide can cost a theme its shell colors.
 
-**Order:** 0.99.5 takes in as much of this plan as possible (decided 2026-12-25). 1.0 follows once someone else has used it. New looks wait until after 1.0.
+**Order:** 0.99.5 takes in as much of this plan as possible (decided 2026-12-25). 1.0 follows once someone else has used it. Eight new skins came in early (16), further ones wait until after 1.0.
 
 ---
 
@@ -124,7 +124,7 @@ Written 2026-12-25.
 
 ### 11. Release text (done on `dev`, 2026-12-25)
 
-- `preview.webp` says 27 built-in skins, not 9.
+- `preview.webp` says how many built-in skins there are. It still said 9.
 - The description in `manifest.json` is three short sentences.
 - The README says what is new in 0.99.5, which tools Barcraft uses (all come with Omarchy) and which versions it was tested on.
 - German: the menu hint names the place it really has, and four unclear texts are reworded.
@@ -189,7 +189,27 @@ Written 2026-12-25.
 - Each bug has a test that fails without its fix. The model of `shell.json` now sorts keys as Omarchy does, and every switch in Studio has to flip when it is used.
 - 0.99.5 runs on the author's own bar since 2026-12-25, with two displays: same skin, widgets, background and settings as before the update.
 
-### 16. Release
+### 16. Eight skins and a calmer gallery (done on `dev`, 2026-12-25)
+
+**Why.** The author wanted more to choose from, and a gallery without a caption under every tile.
+
+**Do**
+- Essentials: Tiles, Keycaps, Vivid and Dusk. They take all their colors from the theme.
+- Signatures: Nord, Everforest, Catppuccin and Rose Pine, each with artwork of its own.
+- A tile is a picture. The name shows under its bar while the pointer or the keyboard cursor is on it.
+- The README's pictures show all of it. The showcase is now made of photographs of real bars.
+
+**What it turned up, all fixed**
+- Studio moved along with its button while it previewed skins, so the pointer ended up on another tile. It now stays where it opened, on all four edges.
+- Panels of plugins touched a floating bar. Omarchy gives them only the bar's height, so Barcraft adds the gap.
+- Everyone who had chosen a built-in skin and also kept a saved one of the same name from before 0.99.0 would have been switched to the saved one. Now only the names that are new move.
+
+**Tests**
+- Text is readable (4.5:1) in all eight, on every theme of Omarchy.
+- In Qt: a name shows only on the tile that is pointed at.
+- In the real shell, on both channels: Studio stays at the same pixel while it previews skins.
+
+### 17. Release
 
 - `CHANGELOG.md`, `manifest.json` and `SkinEngine.qml` say 0.99.5. The animated marketplace preview is already on `dev` and ships with it.
 - These all pass:
