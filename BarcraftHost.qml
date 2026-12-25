@@ -164,6 +164,11 @@ Item {
     return skin.currentName()
   }
 
+  // A command's change. An unknown skin changes nothing.
+  function change(edit) {
+    skin.whenLoaded(function() { if (edit() !== false) skin.announce() })
+  }
+
   // Called by a widget whose component went missing or arrived.
   function checkWidgets() { repair.schedule() }
 
@@ -201,14 +206,14 @@ Item {
       return result === "flagged" ? "present" : result
     }
     // Changes made here show their result in Omarchy's OSD.
-    function toggleAutoHide(): void { skin.toggleAutoHide(); skin.announce() }
-    function next(): string { var name = skin.cycleSkin(); skin.announce(); return name }
-    function setSkin(id: string): void { if (skin.selectSkin(id)) skin.announce() }
-    function followTheme(): void { skin.setFollowTheme(true); skin.announce() }
+    function toggleAutoHide(): void { host.change(function() { skin.toggleAutoHide() }) }
+    function next(): string { var name = ""; host.change(function() { name = skin.cycleSkin() }); return name }
+    function setSkin(id: string): void { host.change(function() { return skin.selectSkin(id) }) }
+    function followTheme(): void { host.change(function() { skin.setFollowTheme(true) }) }
     // Back to before the last change to a skin, and forward again.
     function undo(): string { return skin.undo() ? host.announced() : "nothing to undo" }
     function redo(): string { return skin.redo() ? host.announced() : "nothing to redo" }
     // Omarchy's own bar look on or off; skins stay for when it goes off.
-    function toggleStandard(): void { skin.setStandard(!skin.standard); skin.announce() }
+    function toggleStandard(): void { host.change(function() { skin.setStandard(!skin.standard) }) }
   }
 }

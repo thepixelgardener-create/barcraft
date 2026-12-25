@@ -1632,7 +1632,19 @@ Item {
     }
     _migrateRenamedIds()
     _rescanIfPinnedMissing()
+    var waiting = _waitingChanges
+    _waitingChanges = []
+    for (var i = 0; i < waiting.length; i++) waiting[i]()
     settleTimer.restart()
+  }
+
+  // A skin picked in the first moments of a new bar waits for the saved
+  // settings, which would replace it.
+  property var _waitingChanges: []
+
+  function whenLoaded(change) {
+    if (stateLoaded) change()
+    else _waitingChanges = _waitingChanges.concat([change])
   }
 
   Timer {

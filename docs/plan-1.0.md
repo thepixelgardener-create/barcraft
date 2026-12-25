@@ -165,9 +165,11 @@ Written 2026-12-25.
 - **Glass blur** did nothing if the user had picked Glassy in Omarchy.
 - The gallery's keyboard cursor could end up behind the key hints.
 - Floating and Editorial stayed see-through after a blurred skin. Omarchy's bar keeps its `glassy` flag until it has measured a text color, and Barcraft skips that measurement under a skin. Trying the switch in the real shell showed it.
+- A skin picked in the first 0.4 s of a new bar was replaced by the saved one. Omarchy's dev version builds every plugin anew after one is removed, and the real-shell test picked a skin right then. Commands now wait until the settings are read.
 
 **Tests**
 - The real-shell test compares the bar's color before and after a blurred skin, over a blue wallpaper, and checks that Omarchy standard is clear.
+- It also picks a skin as soon as a new bar answers.
 
 ### 15. Release
 

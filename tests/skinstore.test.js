@@ -1604,7 +1604,7 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
     assert.ok(m, "missing method " + name + " in SkinEngine.qml")
     return m[1]
   }
-  function runCase({ configBlock = null, mutateOk = true, diskReads = [], activeText = "", migratedText = "", ensureFn = null }) {
+  function runCase({ configBlock = null, mutateOk = true, diskReads = [], activeText = "", migratedText = "", ensureFn = null, early = null }) {
     const commands = []
     let persistedPayload = null
     let readIdx = 0
@@ -1635,6 +1635,7 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
       _lastConfigJson: "",
       _savedJson: "",
       _backgroundPending: "",
+      _waitingChanges: [],
       settled: false,
       _tokenEpoch: 0,
       revision: 0,
@@ -1669,9 +1670,10 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
     })
     ctx.engine = ctx
     qmlTypes(ctx, "SkinEngine.qml")
-    for (const fn of ["stateJson", "_studioButtonChanged", "persistState", "applyState", "applyLegacyText", "_startLegacyArchive", "_verifyAndArchiveLegacy", "loadState"]) {
+    for (const fn of ["stateJson", "_studioButtonChanged", "persistState", "applyState", "applyLegacyText", "_startLegacyArchive", "_verifyAndArchiveLegacy", "applyConfigBlock", "loadState", "whenLoaded"]) {
       vm.runInContext(method(fn), ctx)
     }
+    if (early) ctx.whenLoaded(() => early(ctx))
     ctx.loadState()
     while (pendingRetry) {
       pendingRetry = false
@@ -1679,6 +1681,17 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
     }
     return { ctx, commands, persistedPayload, getReadCount: () => readIdx }
   }
+
+  // A skin picked before the saved settings are in goes on top of them.
+  const saved = { skin: "islands", followTheme: false, autohideDelay: 900 }
+  const pick = ctx => { assert.strictEqual(ctx.activeSkinId, "islands"); ctx.activeSkinId = "frosted" }
+  const early = runCase({ configBlock: saved, early: pick })
+  assert.strictEqual(early.ctx.activeSkinId, "frosted")
+  assert.strictEqual(early.ctx.prefs.autohideDelay, 900)
+  assert.strictEqual(early.ctx._waitingChanges.length, 0)
+  // Once they are, it is made at once.
+  early.ctx.whenLoaded(() => { early.ctx.activeSkinId = "floating" })
+  assert.strictEqual(early.ctx.activeSkinId, "floating")
 
   // Persistence fails -> must NOT move barcraft.toml.
   const failed = runCase({ mutateOk: false, activeText: "[barcraft]\nactive-skin = \"islands\"\n" })

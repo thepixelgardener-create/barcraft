@@ -230,6 +230,16 @@ blurred="frosted frosted glassy none on"
 bar_color() { echo $(grim -g "320,22 1x1" -t ppm - | tail -c 3 | od -An -tu1); }
 bar_is() { [[ $(bar_color) == "$1" ]]; }
 
+# Picks a skin as soon as a new bar answers.
+picks_at_once() {
+  local picked=0
+  for _ in {1..500}; do
+    if [[ $(barcraft ping) == ok ]]; then barcraft setSkin frosted; picked=1; break; fi
+    sleep 0.02
+  done
+  (( picked )) && within 8 rests_at "$blurred" || { echo "#   $(look)"; return 1; }
+}
+
 keeps_up_with_quick_picks() {
   local gap
   for gap in 0 0.05 0.1 0.2; do
@@ -374,7 +384,9 @@ start
 run omarchy-bar use "$id"
 sleep 0.5
 check "takes over from another replacement bar after a start" within 8 shows 1 1
+# Omarchy's dev version builds every plugin anew after this, so also the bar.
 run omarchy-plugin-remove --yes "$other"
+sleep 2
 
 background() { [[ $(jq -r '.bar.background // "none"' "$config") == "$1" ]]; }
 barcraft setSkin floating
@@ -397,6 +409,11 @@ sleep 3
 check "a Glassy the user picks stays through a restart" background glassy
 run omarchy-bar background none
 sleep 1
+stop
+start_scratch_shell
+check "keeps a skin picked before its settings are read" picks_at_once
+barcraft setSkin floating
+within 5 rests_at "$plain"
 check "skins picked quickly one after the other end up right" keeps_up_with_quick_picks
 check "undo and redo take Omarchy's background along" undoes_and_redoes
 check "Studio copies, pastes, saves, renames and deletes a skin by keyboard" studio_works

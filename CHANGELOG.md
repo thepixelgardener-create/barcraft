@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The gallery keeps the selected skin in view when you move through it by keyboard. When a message such as "Saved" went away, the key hints could cover the last row.
 - A Glassy bar you pick yourself stays. If you had used a blurred skin before, the next shell start set the background back to what it was before that skin.
 - Skins picked quickly one after the other end up right. Going from a blurred skin to a plain one and back within a moment could leave the bar blurred or the blur missing, and on a slow disk even bring back the skin you had just left. Barcraft and Omarchy's `omarchy-bar background` each rewrite all of `shell.json`, so now one waits for the other.
+- A skin picked with a command or shortcut right after the bar starts stays. For almost half a second the saved settings weren't read yet, and then replaced it.
 - The blur of a skin always turns on. On Omarchy 4.6.3 the bar and `omarchy-bar background glassy` turn it on at the same moment, and now and then that made the command fail and undo the change.
 - Deleting a saved skin leaves the displays that wear it as they are. Each keeps the look as unsaved edits, as the main skin already did, instead of switching to the main skin.
 - Letting go of a slider where you picked it up no longer counts as an edit.
