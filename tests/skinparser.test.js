@@ -1392,7 +1392,7 @@ test("Bar.qml restricts clear-bar transparency, mist, and Quake console blend to
   assert.ok(/readonly property bool sessionLocked:\s*root\.sessionLocked/.test(barQml))
 })
 
-test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 Clear Bar", () => {
+test("preBlurBackground persists valid values only", () => {
   const jsonNone = P.stateToJson("frosted", false, null, {}, {}, false, {}, { preBlurBackground: "none" })
   assert.strictEqual(jsonNone.preBlurBackground, "none")
   assert.strictEqual(P.stateFromJson(jsonNone).preBlurBackground, "none")
@@ -1400,132 +1400,6 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
   const jsonBad = P.stateToJson("frosted", false, null, {}, {}, false, {}, { preBlurBackground: "glassy" })
   assert.strictEqual(jsonBad.preBlurBackground, undefined)
   assert.strictEqual(P.stateFromJson({ preBlurBackground: "invalid" }).preBlurBackground, "")
-
-  const fs = require("fs")
-  const vm = require("vm")
-  const engineQml = fs.readFileSync(path.join(__dirname, "..", "SkinEngine.qml"), "utf8")
-  const mBg = engineQml.match(/^  (function currentOmarchyBackground\(\) \{[\s\S]*?^  \})/m)
-  const mSync = engineQml.match(/^  (function syncBlur\(\) \{[\s\S]*?^  \})/m)
-  assert.ok(mBg && mSync, "currentOmarchyBackground and syncBlur must exist in SkinEngine.qml")
-
-  const calls = []
-  let saves = 0
-  let nextExitCode = 0
-  const ctx = vm.createContext({
-    isPrimary: true,
-    standard: false,
-    committedBlur: false,
-    barGlassy: false,
-    barTransparent: true,
-    barConfig: { background: "none" },
-    preBlurBackground: "",
-    _blurRestorePending: false,
-    persistDebounce: { restart() { saves++ } },
-    runCommand(argv, onDone) {
-      calls.push(Array.from(argv))
-      if (typeof onDone === "function") onDone(nextExitCode)
-    }
-  })
-  // As in QML, an id is in scope by its name but is no member of the engine.
-  vm.runInContext("var engine = new Proxy(this, { get: (item, name) => name === 'persistDebounce' ? undefined : item[name] });\n"
-    + mBg[1] + "\n" + mSync[1], ctx)
-
-  // 1. Floating on default Omarchy 4.6 Clear Bar: leaves background untouched.
-  ctx.syncBlur()
-  assert.deepStrictEqual(calls, [])
-
-  // 2. Switch to Frosted: captures "none" and switches to glassy.
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "none")
-  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "glassy"])
-  ctx.barConfig = { background: "glassy" }
-  ctx.barGlassy = true
-
-  // 3. Switch back to Floating: restores "none" instead of clobbering to "opaque",
-  // and saves that it did, or the next start would undo a Glassy picked since.
-  ctx.committedBlur = false
-  saves = 0
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "")
-  assert.strictEqual(saves, 1)
-  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "none"])
-  ctx.barConfig = { background: "none" }
-  ctx.barGlassy = false
-
-  // 4. Frosted -> straight to Omarchy standard: also restores "none".
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  ctx.barConfig = { background: "glassy" }
-  ctx.standard = true
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "")
-  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "none"])
-
-  // 5. Manual glassy inside Omarchy standard (preBlurBackground === ""): untouched.
-  const before = calls.length
-  ctx.barConfig = { background: "glassy" }
-  ctx.syncBlur()
-  assert.strictEqual(calls.length, before)
-
-  // 6. Independently enabled global Glassy (preBlurBackground === "") stays glassy
-  // when switching from a blur skin to a non-blur skin (never replaced with opaque).
-  ctx.standard = false
-  ctx.barConfig = { background: "glassy" }
-  ctx.barGlassy = true
-  ctx.preBlurBackground = ""
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "")
-  assert.strictEqual(calls.length, before)
-  ctx.committedBlur = false
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "")
-  assert.strictEqual(calls.length, before)
-
-  // 7. Failed background restore retains preBlurBackground so the next sync can retry.
-  ctx.barConfig = { background: "none" }
-  ctx.barGlassy = false
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "none")
-  ctx.barConfig = { background: "glassy" }
-  ctx.barGlassy = true
-  ctx.committedBlur = false
-  nextExitCode = 1
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "none", "failed restore must retain preBlurBackground")
-  nextExitCode = 0
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "", "successful retry clears preBlurBackground")
-
-  // 8. Returning to a blur skin while a restore is in flight re-enables glassy
-  //    and keeps preBlurBackground intact for a future leave.
-  let deferredRestore = null
-  ctx.barConfig = { background: "none" }
-  ctx.barGlassy = false
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "none")
-  ctx.barConfig = { background: "glassy" }
-  ctx.barGlassy = true
-  ctx.committedBlur = false
-  ctx.runCommand = (argv, onDone) => {
-    calls.push(Array.from(argv))
-    if (typeof onDone === "function") deferredRestore = onDone
-  }
-  ctx.syncBlur()
-  assert.strictEqual(ctx._blurRestorePending, true)
-  assert.ok(typeof deferredRestore === "function")
-  // User picks a blur skin before the restore finishes.
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  const callsBeforeComplete = calls.length
-  deferredRestore(0)
-  assert.strictEqual(ctx._blurRestorePending, false)
-  assert.strictEqual(ctx.preBlurBackground, "none", "preBlurBackground must survive re-enabling blur")
-  assert.strictEqual(calls.length, callsBeforeComplete + 1)
-  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "glassy"])
 })
 
 test("slugify and library scan: leading underscore, .TOML case, and newline parent dirs", () => {

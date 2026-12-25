@@ -67,7 +67,7 @@ omarchy-shell barcraft doctor                          # health report, with wid
 - `~/.config/omarchy/bar/skins/*.toml`: skins you save in the Studio.
 - `~/.config/omarchy/shell.toml`: only when a skin sets `icon-scale` != `1.00`; writes `[bar]` icon tokens marked `# barcraft` and removes them again at `1.00`.
 - **Opt-in only** (toggled off by default in Studio → Behavior → Omarchy): a fenced `// barcraft:begin` … `// barcraft:end` block in `~/.config/omarchy/extensions/omarchy-menu.jsonc`, and `~/.config/omarchy/hooks/post-update.d/barcraft-sync`. Turning a toggle off removes its managed entries. Barcraft leaves conflicting sections and modified hooks in place.
-- Glass blur invokes `omarchy-bar background glassy|opaque|none`, the same switch as Omarchy's menu.
+- Glass blur invokes `omarchy-bar background glassy|opaque|none`, the same switch as Omarchy's menu. That command and the shell each rewrite all of `shell.json`, so Barcraft saves its settings first and then nothing until the shell shows the new background.
 
 ### When another bar takes over
 
@@ -84,8 +84,9 @@ Switching bars and `omarchy plugin remove` both put Omarchy's own look back. Bar
 ```bash
 node tests/security.test.js                            # plain text, shared tooltip and OSD, menu actions, update limits
 node tests/barmodel.test.js                            # fullscreen input model, first-run Studio button placement, widget report
-node tests/skinparser.test.js                          # parser, diagnostics, TOML, shell.json state, menu block, icon tokens, blur sync
+node tests/skinparser.test.js                          # parser, diagnostics, TOML, shell.json state, menu block, icon tokens
 node tests/skinstore.test.js                           # atomic file I/O, race-safe writes and removals, guarded deletes, rename rollback, slow-save guards
+node tests/background.test.js                          # Omarchy's Glassy with blurred skins, picked in any rhythm and saved to slow disks
 node tests/leave.test.js                               # what goes back to Omarchy when another bar takes over
 ./scripts/qmllint.sh                                   # Qt 6 qmllint gate matching Omarchy's shell/.qmllint.ini
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input tests

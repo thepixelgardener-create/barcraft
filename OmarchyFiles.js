@@ -753,6 +753,31 @@ function menuEdit(text, entries) {
   return head + block.join("\n") + "\n" + body.slice(close)
 }
 
+// Linux takes at most 128 KiB per argument, and UTF-8 up to 4 bytes per
+// character.
+var MAX_ARGUMENT_TEXT = 32000
+
+// ---------------------------------------------------------------------------
+// Changing Omarchy's background
+
+// omarchy-bar reads shell.json, changes it and writes all of it back, and the
+// shell saves Barcraft's settings to the same file on a thread of its own. A
+// save still on its way would get lost between the two, so this waits until the
+// file holds it, for about a second at most.
+// $1 shell.json, $2 Barcraft's last save (bar.barcraft), or empty, $3 the
+// background.
+var BACKGROUND_SCRIPT =
+  "tries=0; " +
+  "while [ -n \"$2\" ] && [ \"$tries\" -lt 20 ]; do " +
+  "  jq -e --argjson saved \"$2\" '.bar.barcraft == $saved' \"$1\" >/dev/null 2>&1 && break; " +
+  "  tries=$((tries + 1)); sleep 0.05; " +
+  "done; " +
+  "exec omarchy-bar background \"$3\""
+
+function backgroundCommand(configPath, saved, background) {
+  return ["sh", "-c", BACKGROUND_SCRIPT, "sh", configPath, saved.length > MAX_ARGUMENT_TEXT ? "" : saved, background]
+}
+
 // ---------------------------------------------------------------------------
 // Putting Omarchy's look back when another bar takes over
 
@@ -786,17 +811,14 @@ var LEAVE_SCRIPT =
   "  shift 4; " +
   "done"
 
-// Linux takes at most 128 KiB per argument, and UTF-8 up to 4 bytes per
-// character. A longer file keeps Barcraft's lines.
-var MAX_LEAVE_TEXT = 32000
-
 // The command for LEAVE_SCRIPT, or null when Barcraft has nothing to put back.
 // `files` holds the text of shell.toml (icons), omarchy-menu.jsonc (menu) and
 // the update hook (hook), each as { path, text }.
+// A file too long for an argument keeps Barcraft's lines.
 function leaveCommand(configPath, id, preBlurBackground, files, md5, legacyHooks) {
   var edits = []
   function leave(file, next) {
-    if (next === null || next === file.text || next.length > MAX_LEAVE_TEXT) return
+    if (next === null || next === file.text || next.length > MAX_ARGUMENT_TEXT) return
     var emptied = /^\s*(?:\{\s*\}\s*)?$/.test(next)
     edits.push(file.path, md5(file.text), emptied ? "" : md5(next), emptied ? "" : next)
   }
@@ -862,6 +884,7 @@ if (typeof module !== "undefined") {
     applyBarIconOverrides: applyBarIconOverrides,
     applyMenuBlock: applyMenuBlock,
     menuEdit: menuEdit,
+    backgroundCommand: backgroundCommand,
     leaveCommand: leaveCommand,
     parseSemver: parseSemver,
     compareSemver: compareSemver,

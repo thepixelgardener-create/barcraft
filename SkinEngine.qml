@@ -4,6 +4,7 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import "SkinParser.js" as SkinParser
+import "OmarchyFiles.js" as OmarchyFiles
 
 // Barcraft's state: the chosen skin, saved skins, preferences, per-monitor
 // skins and drafts, and the live preview. The bar owns the primary engine; the
@@ -68,7 +69,13 @@ Item {
   // Omarchy standard restores Omarchy 4.6's default Clear Bar instead of
   // clobbering it to opaque.
   property string preBlurBackground: ""
-  property bool _blurRestorePending: false
+  // The background asked of Omarchy, or "". Omarchy and the shell each write all
+  // of shell.json, so nothing is saved until the shell has read the answer: a
+  // save in between would put the old background back.
+  property string _backgroundPending: ""
+  property string _backgroundBefore: ""
+  property int _backgroundChecks: 0
+  readonly property bool changingBackground: _backgroundPending !== ""
   property int presetsVersion: SkinParser.PRESETS_VERSION
   property int _standardRev: 0
   onStandardChanged: {
@@ -765,51 +772,64 @@ Item {
     return "none"
   }
 
+  // A blurred skin turns on Omarchy's Glassy. Once no screen wears one, the
+  // background from before returns.
+  function _wantsGlassy() { return !standard && committedBlur }
+
   function syncBlur() {
-    if (!isPrimary) return
-    var currentBg = currentOmarchyBackground()
-    function restoreBg(targetBg) {
-      if (_blurRestorePending) return
-      _blurRestorePending = true
-      runCommand(["omarchy-bar", "background", targetBg], function(code) {
-        engine._blurRestorePending = false
-        if (code === 0 && engine.preBlurBackground === targetBg) {
-          if (!engine.standard && engine.committedBlur) {
-            // A blur skin became active while the restore ran: keep
-            // preBlurBackground so leaving blur later still restores it.
-            engine.runCommand(["omarchy-bar", "background", "glassy"])
-            return
-          }
-          engine.preBlurBackground = ""
-          persistDebounce.restart()
-        }
-      })
+    if (!isPrimary || !settled || _backgroundPending) return
+    var current = currentOmarchyBackground()
+    if (_wantsGlassy()) {
+      if (current !== "glassy") _changeBackground("glassy")
+    } else if (current === "glassy") {
+      // With no background from before, Glassy is the user's own choice.
+      if (preBlurBackground) _changeBackground(preBlurBackground)
+    } else if (preBlurBackground) {
+      preBlurBackground = ""
+      persistState()
     }
-    if (standard) {
-      if (preBlurBackground && currentBg === "glassy") {
-        restoreBg(preBlurBackground)
-      }
-      return
-    }
-    var want = committedBlur
-    if (want) {
-      if (currentBg === "glassy") return
-      if (currentBg === "none" || currentBg === "opaque") {
-        preBlurBackground = currentBg
-        persistDebounce.restart()
-      }
-      runCommand(["omarchy-bar", "background", "glassy"])
-      return
-    }
-    if (currentBg !== "glassy") {
-      if (preBlurBackground) {
-        preBlurBackground = ""
-        persistDebounce.restart()
-      }
-      return
-    }
-    if (preBlurBackground !== "none" && preBlurBackground !== "opaque") return
-    restoreBg(preBlurBackground)
+  }
+
+  function _changeBackground(background) {
+    persistState()
+    _backgroundPending = background
+    _backgroundBefore = currentOmarchyBackground()
+    _backgroundChecks = 0
+    _askForBackground()
+  }
+
+  // Asks three times at most: Omarchy's command can fail when something else
+  // turns on the blur at the same moment.
+  function _askForBackground() {
+    runCommand(OmarchyFiles.backgroundCommand(userShellJsonPath, _savedJson, _backgroundPending), function(code) {
+      if (code === 0) engine._checkBackground()
+      else if ((engine._backgroundChecks += 10) < 30) engine._askForBackground()
+      else engine._backgroundDone()
+    })
+  }
+
+  // The shell reads the changed shell.json within moments, but misses a change
+  // made while it was reading or saving the file. That one is asked for again.
+  function _checkBackground() {
+    if (currentOmarchyBackground() !== _backgroundBefore || ++_backgroundChecks >= 30) _backgroundDone()
+    else if (_backgroundChecks % 10 === 0) _askForBackground()
+    else backgroundTimer.restart()
+  }
+
+  function _backgroundDone() {
+    var asked = _backgroundPending
+    _backgroundPending = ""
+    // Another skin may have been picked meanwhile. A change that failed is
+    // tried again with the next one, not by itself.
+    if (currentOmarchyBackground() === asked || _wantsGlassy() !== (asked === "glassy")) syncBlur()
+    persistState()
+  }
+
+  Timer {
+    id: backgroundTimer
+    interval: 50
+    repeat: false
+    onTriggered: engine._checkBackground()
   }
 
   function setPref(key, value) {
@@ -1325,6 +1345,8 @@ Item {
   readonly property var configBlock: barConfig && typeof barConfig === "object"
     && barConfig.barcraft && typeof barConfig.barcraft === "object" ? barConfig.barcraft : null
   property string _lastConfigJson: ""
+  // bar.barcraft exactly as saved last, or "" once shell.json came with another.
+  property string _savedJson: ""
   property bool migrated: false
 
   onConfigBlockChanged: if (stateLoaded) Qt.callLater(engine.applyConfigBlock)
@@ -1353,6 +1375,9 @@ Item {
       return false
     }
     if (!isPrimary || !shellApi || typeof shellApi.mutateShellConfig !== "function") return false
+    if (_backgroundPending) return false
+    // A blurred skin is never saved without the background to return to.
+    if (settled && _wantsGlassy() && currentOmarchyBackground() !== "glassy") preBlurBackground = currentOmarchyBackground()
     var json = stateJson()
     if (json === _lastConfigJson) return true
     var ok = shellApi.mutateShellConfig(function(config) {
@@ -1361,6 +1386,7 @@ Item {
     })
     if (ok === false) return false
     _lastConfigJson = json
+    _savedJson = json
     return true
   }
 
@@ -1476,6 +1502,7 @@ Item {
       }))
     if (json === _lastConfigJson) return
     _lastConfigJson = json
+    _savedJson = ""
     applyState(st)
     if (settled) Qt.callLater(engine.syncIntegration)
   }

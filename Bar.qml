@@ -917,7 +917,8 @@ Item {
     if (look !== "none") glassy = look === "glassy"
     if (look !== glassSyncedLook) {
       glassSyncedLook = look
-      Util.execDetached("omarchy-bar sync-glass")
+      // omarchy-bar turns the blur on or off itself, and two at once can fail.
+      if (!skin.changingBackground) Util.execDetached("omarchy-bar sync-glass")
     }
 
     // Each widget keeps its key while it stays in the layout, wherever it
