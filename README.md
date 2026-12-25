@@ -41,10 +41,11 @@ There is nothing else to install. **Copy** and **Paste** use `wl-clipboard`, and
 <details>
 <summary><strong>Update, check the installation or switch back to Omarchy</strong></summary>
 
-Update a GitHub installation, then check the active skin, monitor assignments, widgets and saved-skin folder.
+Update a GitHub installation and restart the shell, which runs the old version until then. The doctor shows the version that runs, the active skin, monitor assignments, widgets and saved-skin folder.
 
 ```bash
 omarchy plugin update thepixelgardener.barcraft
+omarchy restart shell
 omarchy-shell barcraft doctor
 ```
 

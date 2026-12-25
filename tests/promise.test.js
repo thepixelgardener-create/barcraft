@@ -167,4 +167,6 @@ test("Barcraft and its files stay where they are", () => {
   assert.match(engine, /configDir: homeDir \+ "\/\.config\/omarchy"/)
   assert.match(engine, /userSkinsDir: configDir \+ "\/bar\/skins"/)
   assert.match(engine, /barConfig\.barcraft/)
+  // The code knows its version, to notice when a newer one is installed.
+  assert.equal(engine.match(/ pluginVersion: "([^"]+)"/)[1], manifest.version)
 })

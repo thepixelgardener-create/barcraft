@@ -7,7 +7,8 @@
 #   tests/real-shell.sh stable          on one of them (stable or dev)
 #   tests/real-shell.sh <folder>        on an Omarchy source checkout
 #
-# Tests the working tree as it is. To test something else, name its git URL:
+# Tests the working tree as it is, also as an update from the last release this
+# checkout has a tag for. To test something else, name its git URL:
 #   BARCRAFT_URL=https://github.com/thepixelgardener-create/barcraft tests/real-shell.sh
 #
 # Runs in Omarchy's own test/headless, a hidden compositor with a temporary
@@ -37,13 +38,27 @@ omarchy_checkout() {
   echo "$folder"
 }
 
-# The working tree, new files included, as a repo that can be installed from.
+commit() { git -C "$1" add -A && git -C "$1" -c user.name=test -c user.email=test@example.invalid commit -qm "$2"; }
+
+# The newest release in repo <folder> that isn't the version it has now.
+last_release() {
+  git -C "$1" tag --list 'v*' --sort=-v:refname |
+    grep -vx "v$(git -C "$1" show HEAD:manifest.json | jq -r .version)" | head -1
+}
+
+# The working tree, new files included, as a repo that can be installed from,
+# with the last release before it.
 snapshot() {
-  mkdir "$1" && git -C "$repo" ls-files -z --cached --others --exclude-standard |
+  local release
+  git init -q "$1" || return 1
+  release=$(last_release "$repo")
+  if [[ -n $release ]]; then
+    git -C "$repo" archive "$release" | tar -C "$1" -xf - && commit "$1" "$release" &&
+      git -C "$1" tag "$release" && git -C "$1" rm -rq . || return 1
+  fi
+  git -C "$repo" ls-files -z --cached --others --exclude-standard |
     while IFS= read -r -d '' file; do [[ -e $repo/$file ]] && printf '%s\0' "$file"; done |
-    tar -C "$repo" --null --files-from=- -cf - | tar -C "$1" -xf - &&
-    git -C "$1" init -q && git -C "$1" add -A &&
-    git -C "$1" -c user.name=test -c user.email=test@example.invalid commit -qm "Working tree"
+    tar -C "$repo" --null --files-from=- -cf - | tar -C "$1" -xf - && commit "$1" "Working tree"
 }
 
 if [[ ${1:-} != --inside ]]; then
@@ -84,6 +99,12 @@ for command in bluetoothctl brightnessctl ddcutil loginctl nmcli omarchy-update-
   printf '#!/bin/bash\nexit 1\n' >"$SCRATCH_BIN/$command"
   chmod +x "$SCRATCH_BIN/$command"
 done
+
+# Notes the notifications on their way.
+printf '#!/bin/bash\necho "$*" >>"%s"\nexec "%s" "$@"\n' "$SCRATCH_DIR/notifications.log" "$ROOT/bin/omarchy-notification-send" \
+  >"$SCRATCH_BIN/omarchy-notification-send"
+chmod +x "$SCRATCH_BIN/omarchy-notification-send"
+touch "$SCRATCH_DIR/notifications.log"
 
 omarchy_home=$SCRATCH_HOME/.config/omarchy
 config=$omarchy_home/shell.json
@@ -154,7 +175,8 @@ settled_widgets() {
 }
 
 start() { start_scratch_shell; wait_scratch_shell; settled_widgets >/dev/null; }
-stop() { tr -d '\000' <"$SCRATCH_LOG" >>"$logs"; stop_scratch_shell; }
+keep_log() { tr -d '\000' <"$SCRATCH_LOG" >>"$logs"; }
+stop() { keep_log; stop_scratch_shell; }
 
 # Saves a file the way many editors do: emptied first, then written.
 save_in_place() { cp "$1" "$keep/saving"; : >"$1"; sleep "${2:-0}"; cat "$keep/saving" >"$1"; }
@@ -227,6 +249,21 @@ reports_healthy() {
   report=$(barcraft doctor)
   grep -qE '^Widgets on the bar: [0-9]+, all loaded$' <<<"$report" || { sed 's/^/#   /' <<<"$report"; return 1; }
 }
+
+# Whether <version> of Barcraft is the one that runs, and says nothing of
+# another one waiting.
+runs() { [[ $(barcraft doctor | head -1) == "Barcraft $1 is the active bar" ]]; }
+
+# Whether an update to <version> is announced: by the doctor, and by one
+# notification that can restart the shell.
+announces() {
+  local sent
+  sent=$(grep -c "Barcraft $1 .*omarchy-restart-shell" "$SCRATCH_DIR/notifications.log")
+  [[ $(barcraft doctor | head -1) == *"; $1 is installed"* && $sent == 1 ]] ||
+    { missing="$(barcraft doctor | head -1), $sent notifications"; return 1; }
+}
+
+keeps_everything() { wears big-glass && changed && runs "$version" && shows 1 1; }
 
 nothing_logged() {
   # Rescans are how lost widgets come back, and the scanner says this of every
@@ -331,6 +368,44 @@ check "leaves Omarchy's bar with its widgets" within 8 shows 1 0
 check "and no plugin folder" test ! -e "$omarchy_home/plugins/$id"
 run omarchy-plugin-add "$url" --enable --yes
 check "installing again brings back the skin" within 8 wears big-glass
+keep_log
+
+# Updates, the way users get them. Omarchy keeps running the old code until the
+# shell restarts, so there is a while with old code and new files.
+releases=$SCRATCH_DIR/releases
+git clone -q "$url" "$releases" 2>/dev/null
+now=$(git -C "$releases" rev-parse HEAD)
+version=$(jq -r .version "$releases/manifest.json")
+release=$(last_release "$releases")
+if [[ -n $release ]]; then
+  run omarchy-plugin-remove --yes "$id"
+  within 8 unchanged
+  git -C "$releases" reset -q --hard "$release"
+  run omarchy-plugin-add "file://$releases" --enable --yes
+  stop_scratch_shell
+  start
+  within 10 changed
+  git -C "$releases" reset -q --hard "$now"
+  run omarchy-plugin-update --yes "$id"
+  sleep 3
+  check "updating from $release leaves the bar complete" within 8 shows 1 1
+  # The old version's log is not kept: only this one's is looked at below.
+  stop_scratch_shell
+  start
+  check "and keeps the skin and the settings once the shell has restarted" within 12 keeps_everything
+else
+  echo "# no release to update from in this checkout"
+fi
+sed -i "s/\"$version\"/\"99.0.0\"/" "$releases/manifest.json" "$releases/SkinEngine.qml"
+commit "$releases" "99.0.0"
+run omarchy-plugin-update --yes "$id"
+check "an update says that the shell has to restart" within 10 announces 99.0.0
+save_in_place "$config"
+sleep 4
+check "once" announces 99.0.0
+stop
+start
+check "and runs after that" within 5 runs 99.0.0
 stop
 
 check "logs no warnings of its own" nothing_logged

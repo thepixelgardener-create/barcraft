@@ -34,7 +34,12 @@ Item {
     var raw = String(Qt.resolvedUrl(".")).replace(/^(?:file|qs):\/\//, "").replace(/\/$/, "")
     try { return decodeURIComponent(raw) } catch (e) { return raw }
   }
-  readonly property string pluginVersion: manifest && manifest.version ? String(manifest.version) : ""
+  // The version of this code, the same as in manifest.json. An update swaps the
+  // files and brings the new manifest, but the shell runs the old code until it
+  // restarts (omacom/omarchy#6981).
+  readonly property string pluginVersion: "0.99.5"
+  readonly property string installedVersion: manifest && manifest.version ? String(manifest.version) : pluginVersion
+  readonly property bool restartNeeded: installedVersion !== pluginVersion
   readonly property string pluginAuthor: manifest && manifest.author ? String(manifest.author) : "frueh"
   readonly property string pluginLicense: manifest && manifest.license ? String(manifest.license) : "MIT"
   readonly property string repositoryUrl: "https://github.com/thepixelgardener-create/barcraft"
@@ -1762,6 +1767,7 @@ Item {
       engine.syncBlur()
       engine.applyIconScale()
       engine.syncIntegration()
+      if (engine.isPrimary && engine.restartNeeded) integrations.announceUpdate()
     }
   }
 
@@ -1813,7 +1819,8 @@ Item {
     isPrimary: engine.isPrimary
     settled: engine.settled
     pluginDir: engine.pluginDir
-    pluginVersion: engine.pluginVersion
+    installedVersion: engine.installedVersion
+    runningVersion: engine.pluginVersion
     userShellJsonPath: engine.userShellJsonPath
     userShellTomlPath: engine.userShellTomlPath
     menuExtensionPath: engine.menuExtensionPath
@@ -1832,6 +1839,7 @@ Item {
   function applyIconScale() { integrations.applyIconScale() }
   function checkForUpdates() { integrations.checkForUpdates() }
   function requestPluginUpdate() { integrations.requestPluginUpdate() }
+  function restartShell() { integrations.restartShell() }
   function openRepository() { integrations.openRepository() }
   function openIssues() { integrations.openIssues() }
   function openShareSkins() { integrations.openShareSkins() }
@@ -1863,7 +1871,8 @@ Item {
     }
     var bgLabel = currentOmarchyBackground()
     var lines = [
-      "Barcraft " + (manifest && manifest.version ? manifest.version : "?") + " is the active bar",
+      "Barcraft " + pluginVersion + " is the active bar"
+        + (restartNeeded ? "; " + installedVersion + " is installed and takes over when the shell restarts (omarchy restart shell)" : ""),
       "Studio widget on the bar: " + (placed ? "yes" : "no (omarchy-shell barcraft restoreButton)"),
       "Settings: shell.json bar.barcraft" + (configBlock ? "" : " (not written yet: still the defaults)") + (migrated ? ", moved from barcraft.toml" : ""),
       "Wearing: " + currentName() + " (" + currentId() + ")" + (standard ? ", Omarchy standard on" : ""),

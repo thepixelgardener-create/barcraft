@@ -7,12 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.99.5] - Unreleased
 
+**After this update, run `omarchy restart shell` once.** Until then the shell keeps running the version from before.
+
 ### Added
 
 - The [animated marketplace preview](preview.gif) shows the same widgets in four skins — Tokyo Night, Last Horizon, Jade Horse and Gargantuan.
 - The reference says [what 1.x keeps](docs/reference.md#what-1x-keeps): the skin format, the names of the built-in skins, the `omarchy-shell barcraft` commands and your settings.
 - Undo and redo for every change to a skin: picking one, each setting, **Paste**, **Reset** and Omarchy standard, on every display. Press `Ctrl+Z` and `Ctrl+Shift+Z` in Studio, click the arrows beside the tabs, or run `omarchy-shell barcraft undo` and `redo`. Picking another skin no longer loses unsaved edits. This replaces **Undo paste**.
 - **Your skins** also shows while it is empty, with a line on how to save one.
+- After an update Barcraft says that the shell has to restart, in a notification with a button for it, in **Behavior** and in the doctor. Omarchy runs the old version of a plugin until then (omacom/omarchy#6981), while the doctor already named the new one.
 - `omarchy-shell barcraft doctor` names widgets that didn't load, and widgets that may miss data because Omarchy keeps a background service to its own bar. The README explains that limit and links the fixes proposed to Omarchy.
 
 ### Changed

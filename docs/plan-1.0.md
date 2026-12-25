@@ -76,7 +76,7 @@ Written 2026-12-25.
 - It needs a desktop with Omarchy's packages, so it runs by hand and not in CI.
 
 **Tests**
-- All checks pass on both. The released 0.99.1 fails 12 or 13 of them, for the problems in this plan.
+- All checks pass on both. The released 0.99.1 fails about half of them, for the problems in this plan.
 
 ### 7. Skins picked quickly (done on `dev`, 2026-12-25)
 
@@ -129,9 +129,20 @@ Written 2026-12-25.
 - The README says what is new in 0.99.5, which tools Barcraft uses (all come with Omarchy) and which versions it was tested on.
 - German: the menu hint names the place it really has, and four unclear texts are reworded.
 
-### 12. Release
+### 12. Updates that arrive (done on `dev`, 2026-12-25)
 
-- `CHANGELOG.md` and `manifest.json` say 0.99.5. The animated marketplace preview is already on `dev` and ships with it.
+**Why.** After `omarchy plugin update` the shell runs the old code until it restarts, because Qt keeps it cached ([#6981](https://github.com/omacom/omarchy/issues/6981)). Nothing said so. The doctor even named the new version, because Omarchy hands the new manifest to the old code.
+
+**Do**
+- Barcraft's code knows its own version. When a newer one is installed, a notification with a **Restart shell** button says so once, and **Behavior** and the doctor say it until the shell restarts.
+- The README and the changelog ask for the restart, because 0.99.1 can't do it for this update yet.
+
+**Tests**
+- In the real shell, on both channels: updating from 0.99.1 leaves the bar complete, and after the restart the skin, icon sizes, menu entries, update hook and blur are as before. A made-up next version is announced once and runs after the restart.
+
+### 13. Release
+
+- `CHANGELOG.md`, `manifest.json` and `SkinEngine.qml` say 0.99.5. The animated marketplace preview is already on `dev` and ships with it.
 - These all pass:
   - the node tests, `scripts/qmllint.sh` and `qmltestrunner` offscreen
   - `omarchy plugin validate .`
@@ -164,12 +175,13 @@ Written 2026-12-25.
 
 ## Waiting on Omarchy
 
-All four were open on 2026-12-25.
+All five were open on 2026-12-25.
 
 - [#22689](https://github.com/omacom/omarchy/pull/22689): widgets survive a bar switch. The repair in 0.99.5 is then no longer needed, but does no harm.
 - [#13104](https://github.com/omacom/omarchy/pull/13104): keep the last valid `shell.json` while the file is empty. Without it, a file that stays empty for 0.2 to 0.3 s can be overwritten with Omarchy's defaults by its world-clock widget. Barcraft can't prevent that.
 - [#13194](https://github.com/omacom/omarchy/pull/13194): widgets reach their own service under a replacement bar.
 - [#21626](https://github.com/omacom/omarchy/pull/21626): battery history in the power panel under a replacement bar.
+- [#19592](https://github.com/omacom/omarchy/pull/19592): an updated plugin runs its new code without a shell restart. Barcraft's notification then never shows.
 
 Not reported yet:
 

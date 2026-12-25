@@ -9,6 +9,7 @@ Column {
 
   required property var studio
   required property var look
+  readonly property bool restartNeeded: !!studio.engine && studio.engine.restartNeeded
 
   width: parent ? parent.width : 0
   spacing: Style.spacing.xxs
@@ -111,10 +112,11 @@ Column {
       }
 
       Text {
-        visible: !!tab.studio.engine && tab.studio.engine.updateState !== "idle"
+        visible: tab.restartNeeded || (!!tab.studio.engine && tab.studio.engine.updateState !== "idle")
         textFormat: Text.PlainText
         text: {
           if (!tab.studio.engine) return ""
+          if (tab.restartNeeded) return tab.studio.formatNotice(tab.studio.tr("about.installed", "v%1 installed"), tab.studio.engine.installedVersion)
           var st = tab.studio.engine.updateState
           if (st === "checking") return tab.studio.tr("about.checking", "Checking…")
           if (st === "uptodate") return tab.studio.tr("about.upToDate", "Up to date")
@@ -123,11 +125,11 @@ Column {
           if (st === "error") return tab.studio.tr("about.checkFailed", "Check failed")
           return ""
         }
-        color: tab.studio.engine && tab.studio.engine.updateState === "error" ? Kit.Color.urgent
-          : (tab.studio.engine && tab.studio.engine.updateState === "available" ? Kit.Color.accent : tab.studio.dimFg)
+        color: tab.restartNeeded || (tab.studio.engine && tab.studio.engine.updateState === "available") ? Kit.Color.accent
+          : (tab.studio.engine && tab.studio.engine.updateState === "error" ? Kit.Color.urgent : tab.studio.dimFg)
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
-        font.bold: !!tab.studio.engine && tab.studio.engine.updateState === "available"
+        font.bold: tab.restartNeeded || (!!tab.studio.engine && tab.studio.engine.updateState === "available")
       }
     }
 
@@ -142,16 +144,17 @@ Column {
         navKey: "updateAction"
         navGrid: true
         readonly property bool updateReady: !!tab.studio.engine && tab.studio.engine.updateState === "available"
-        text: updateReady
+        text: tab.restartNeeded ? tab.studio.tr("action.restartShell", "Restart shell") : updateReady
           ? tab.studio.tr("action.updateNow", "Update")
           : (tab.studio.engine && tab.studio.engine.updateState === "checking"
             ? tab.studio.tr("about.checking", "Checking…")
             : tab.studio.tr("action.checkUpdates", "Check updates"))
-        iconText: updateReady ? "󰇚" : "󰚰"
-        selected: updateReady
+        iconText: tab.restartNeeded ? "󰜉" : updateReady ? "󰇚" : "󰚰"
+        selected: tab.restartNeeded || updateReady
         onTriggered: {
           if (!tab.studio.engine) return
-          if (updateReady) tab.studio.engine.requestPluginUpdate()
+          if (tab.restartNeeded) tab.studio.engine.restartShell()
+          else if (updateReady) tab.studio.engine.requestPluginUpdate()
           else tab.studio.engine.checkForUpdates()
         }
       }
