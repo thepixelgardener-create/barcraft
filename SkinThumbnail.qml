@@ -227,7 +227,8 @@ Item {
       : (tl.mode === "islands" ? 4 : 5)
     readonly property int rightPad: tl.hasArt ? Math.max(5, (artPreview.isTextureArt ? artPreview.endInset : 8) + 4)
       : (tl.mode === "islands" ? 4 : 5)
-    readonly property real sideSpace: (width - centerDots.width) / 2 - 2
+    // Islands also need room for the edges of their pills, and a gap.
+    readonly property real sideSpace: (width - centerDots.width) / 2 - (tl.mode === "islands" && !tl.hasArt ? 12 : 2)
     readonly property real dotWidth: Math.max(4, Math.round(thumb.barH * 0.34)) + (tl.widgetStyle === "plain" ? 0 : 6)
     readonly property real room: sideSpace - Math.max(leftPad, rightPad)
 

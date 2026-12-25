@@ -269,6 +269,40 @@ Item {
       compare([engine.hasCustomDraft, engine.committedSkinFor("").height], [true, 35])
     }
 
+    // The gallery is all pictures. A name shows on the tile that is previewed.
+    function test_a_tile_says_its_name_when_pointed_at() {
+      Computer.files = { [desk.skins + "mine.toml"]: '[bar-skin]\nname = "Mine"\npreset = "islands"\n' }
+      engine.rescanUserSkins()
+      tryVerify(() => engine.userSkins.length === 1)
+      open("presets")
+      const tiles = controls().filter(item => item.navGrid && item.title)
+      verify(tiles.length > engine.builtinSkins.length)
+      const says = (item, name) => item.visible && (item.text === name || Array.from(item.children).some(child => says(child, name)))
+      const named = () => tiles.filter(tile => says(tile, tile.title)).map(tile => tile.title)
+      studio.keyboardMode = false
+      mouseMove(studio, 1, 1)
+      tryVerify(() => named().length === 0, 1000, "at rest: " + named())
+      for (const tile of tiles) {
+        list.ensureVisible(tile)
+        mouseMove(tile, tile.width / 2, tile.height / 2)
+        tryVerify(() => String(named()) === tile.title, 1000, tile.title + " under the pointer: " + named())
+      }
+      mouseMove(studio, 1, 1)
+      studio.keyboardMode = true
+      for (const tile of tiles) {
+        studio.setCurrent(tile)
+        compare(named(), [tile.title])
+      }
+      // Its own name stays there while it is typed anew.
+      const mine = control("card:mine")
+      studio.setCurrent(mine)
+      mine.textKey("r")
+      studio.keyboardMode = false
+      verify(says(mine, "Mine"))
+      keyClick(Qt.Key_Escape)
+      tryVerify(() => named().length === 0)
+    }
+
     // A message, the key hints under it and a bar of another height all take
     // room from the list, also after the cursor has moved.
     function test_the_cursor_stays_in_view() {
