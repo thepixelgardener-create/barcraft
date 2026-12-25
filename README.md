@@ -24,7 +24,7 @@
 
 ![Twelve Barcraft skins on the same widget layout, including Tokyo Night, Last Horizon, Jade Horse, Liquid and Matrix](assets/skins-showcase.webp)
 
-**New in [0.99.0](https://github.com/thepixelgardener-create/barcraft/releases/tag/v0.99.0)** — Liquid, Crystal and 16 Omarchy signatures. Try **Artwork only** to add the Tokyo Night skyline or the mountains of Last Horizon while keeping your bar’s size and spacing.
+**New in [0.99.5](CHANGELOG.md)** — `Ctrl+Z` takes back any change to a skin. The bar gets its widgets back by itself when Omarchy empties it. Switching to another bar or uninstalling leaves Omarchy the way it was.
 
 ## Install
 
@@ -35,6 +35,8 @@ omarchy plugin add https://github.com/thepixelgardener-create/barcraft --enable
 ```
 
 Click the **Barcraft** button on the right of your bar to open Studio. If you removed it, run `omarchy-shell barcraft restoreButton`.
+
+There is nothing else to install. **Copy** and **Paste** use `wl-clipboard`, and `inotify-tools` notices skin files you edit. Both come with Omarchy.
 
 <details>
 <summary><strong>Update, check the installation or switch back to Omarchy</strong></summary>
@@ -95,7 +97,7 @@ For a separate look on another display, select that monitor in Studio before app
 
 ### Include a skin with your theme
 
-Save the skin as `shell.bar-skin.toml` in your theme’s folder, next to `colors.toml`. With **Follow theme skin** enabled, Barcraft applies it when someone switches to your theme. Their widgets and layout stay in place.
+Save the skin as `shell.bar-skin.toml` in your theme’s folder, next to `colors.toml`. With **Follow theme skin** enabled, Barcraft applies it when someone switches to your theme. Their widgets and layout stay in place. From 1.0 on, a skin that works [keeps working in every 1.x](docs/reference.md#what-1x-keeps).
 
 ```toml
 [bar-skin]
@@ -109,7 +111,7 @@ Don’t create a `shell.toml` for it: Omarchy would use that file instead of the
 
 ## Compatibility
 
-Tested on Omarchy 4.6.3 and on the development version `4.6.0.r9637`, with Quickshell 0.3.2, Qt 6.12.1 and Hyprland 0.57.2.
+Tested on Omarchy 4.6.3 and on its development version of 25 December 2026 (`fea2783`), with Quickshell 0.3.2, Qt 6.12.1 and Hyprland 0.57.2.
 
 - **Widgets and layout** — Barcraft uses Omarchy’s `bar.layout` in `shell.json`. Built-in widgets, the tray drawer and external layout editors work across all four screen edges.
 - **Third-party widgets** — Standalone, IPC, command and popup widgets work on replacement bars.

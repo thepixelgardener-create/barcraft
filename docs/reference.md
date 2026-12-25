@@ -79,7 +79,7 @@ From 1.0.0 on, these only change in a 2.0:
 | --- | --- |
 | Feature settings in `shell.json` | `bar.barcraft`, beside `position`, `background` and `layout`; written via `mutateShellConfig`, so `omarchy bar defaults` resets it too |
 | User bar files in `~/.config/omarchy/bar/` | Saved skins in `~/.config/omarchy/bar/skins/` |
-| Theme tokens in `shell.toml` / `shell.<section>.toml` | A theme ships its skin as `[bar-skin]` in `shell.toml` or `shell.bar-skin.toml` |
+| Theme tokens in `shell.toml` / `shell.<section>.toml` | A theme ships its skin as `[bar-skin]` in `shell.bar-skin.toml`, or in a full `shell.toml` it already has |
 | `[bar]` icon tokens in `~/.config/omarchy/shell.toml` | Icon scale writes `[bar]` tokens marked `# barcraft`, never overwriting user lines |
 | `omarchy-bar background` (Glassy, Hyprland blur) | Glass blur toggle drives the same switch |
 | Omarchy menu extensions | Opt-in **Appearance → Menu Bar → Barcraft**, with shortcuts for Studio, Standard, the theme skin when available and Essentials |

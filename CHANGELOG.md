@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deleting a saved skin leaves the displays that wear it as they are. Each keeps the look as unsaved edits, as the main skin already did, instead of switching to the main skin.
 - Letting go of a slider where you picked it up no longer counts as an edit.
 - Gallery tiles show the frame of a signature along its whole length, and the scrollbar no longer covers their right edge.
+- German: the hint for the Omarchy menu names the place it really has there, **Aussehen → Menüleiste**, and a few texts are clearer.
 
 ## [0.99.1] - 2026-12-13
 

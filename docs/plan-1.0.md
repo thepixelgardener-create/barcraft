@@ -122,13 +122,12 @@ Written 2026-12-25.
 **Tests**
 - In the real shell: on all four edges, in islands, with theme tint and as a tile.
 
-### 11. Release text (small)
+### 11. Release text (done on `dev`, 2026-12-25)
 
-- `preview.webp` still says "9 built-in skins". There are 27.
-- Shorten the description in `manifest.json`.
-- README: name the tools Barcraft uses (`wl-clipboard`, `inotify-tools`), the versions tested, and replace "New in 0.99.0".
-- `docs/reference.md`: `omarchy bar defaults` resets the settings, not `omarchy bar reset`.
-- German: "Aussehen" instead of "Darstellung" in the menu hint, "Motiv mit Theme einfärben" instead of "Kunst im Theme einfärben", and check the three uses of "geteilt".
+- `preview.webp` says 27 built-in skins, not 9.
+- The description in `manifest.json` is three short sentences.
+- The README says what is new in 0.99.5, which tools Barcraft uses (all come with Omarchy) and which versions it was tested on.
+- German: the menu hint names the place it really has, and four unclear texts are reworded.
 
 ### 12. Release
 
