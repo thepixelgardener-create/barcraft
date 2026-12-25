@@ -36,7 +36,8 @@ function createEngine(saved = {}) {
     previewSkin: null, previewScreen: "", prefs: P.normalizePrefs({}),
     presetsVersion: P.PRESETS_VERSION, revision: 0, stateLoaded: true, settled: true, isPrimary: true, shellApi: null,
     _undoLooks: [], _redoLooks: [], _stepOpen: false, _lastEdit: "", _lastEditAt: 0,
-    _editTokens: {}, _tokenEpoch: 0, _recentSavedSlugs: [], _backgroundPending: "",
+    _editTokens: {}, _tokenEpoch: 0, _recentSavedSlugs: [], userShellJsonPath: "/shell.json",
+    preBlurBackground: "", _glassyBack: false, _backgroundPending: "", _backgroundBefore: "", _backgroundChecks: 0, _savedJson: "",
     strings: { t: key => key }, persistDebounce: { restart() { engine.persistState() }, stop() {} },
     saveOverwriteArmed() { assert.fail("nobody else wrote the file") }, skinRenamed() {},
     // wl-paste: its text and its exit come a moment later, in either order.
@@ -67,6 +68,7 @@ function createEngine(saved = {}) {
   }, {
     essentialsSkins: { get() { return this.builtinSkins.filter(skin => skin.group === "essentials") } },
     activeSkin: { get() { return this.previewSkin && this.previewScreen === "" ? this.previewSkin : this.committedSkin } },
+    committedBlur: { get() { return this.anyActiveSkinWantsBlur() } },
     usingThemeSkin: { get() { return this.followTheme && this.themeSkin !== null && !this.hasCustomDraft } },
     committedSkin: { get() {
       if (this.hasCustomDraft) return this.customSkin
@@ -75,6 +77,7 @@ function createEngine(saved = {}) {
   }))
   qmlTypes(engine, "SkinEngine.qml")
   vm.runInContext("'use strict'\nvar engine = this\n" + functions.join("\n"), engine)
+  const syncBlur = engine.syncBlur
   engine.syncBlur = () => {}
   engine.persistState = () => { world.saved = world.state() }
   world.engine = engine
@@ -93,6 +96,21 @@ function createEngine(saved = {}) {
     while (later.length) later.shift()()
     return result
   }
+  // Omarchy's background, which its command changes at once, or on `answer`.
+  world.withBackground = background => {
+    engine.barConfig = { background }
+    engine.syncBlur = syncBlur
+    engine.backgroundTimer = { restart() { engine._checkBackground() } }
+    engine.runCommand = (argv, done) => {
+      world.answer = () => {
+        world.answer = null
+        engine.barConfig = { background: argv[argv.length - 1] }
+        done(0)
+        while (later.length) later.shift()()
+      }
+      if (!world.slow) world.answer()
+    }
+  }
   world.undo = () => world.act(e => e.undo())
   world.redo = () => world.act(e => e.redo())
   // The engine's state, and what the bars show of it.
@@ -109,6 +127,72 @@ function createEngine(saved = {}) {
 
 const themeSkin = P.normalizeSkin({ id: "theme-skin", name: "From the theme", height: 33 }, "theme-skin", "theme")
 const paste = '[bar-skin]\nname = "Pasted"\nheight = 44\n'
+
+test("a Glassy the user picked comes back when Glass blur turned it off", () => {
+  const world = createEngine()
+  const { engine } = world
+  const now = () => [engine.barConfig.background, engine.preBlurBackground, engine.committedSkin.blur, engine.committedSkin.height]
+  world.withBackground("glassy")
+  world.act(e => e.updateField("height", 40))
+  world.act(e => e.setBlur(false, ""))
+  assert.deepEqual(now(), ["none", "", false, 40])
+  assert.ok(world.undo())
+  assert.deepEqual(now(), ["glassy", "", false, 40])
+  assert.ok(world.redo())
+  assert.deepEqual(now(), ["none", "", false, 40])
+  world.undo()
+  world.undo()
+  assert.deepEqual(now(), ["glassy", "", false, "auto"])
+  assert.equal(world.undo(), false)
+
+  // Along with a blurred skin's own blur. It is the user's again after that.
+  world.act(e => e.selectSkin("frosted"))
+  world.act(e => e.setBlur(false, ""))
+  assert.deepEqual(now().slice(0, 3), ["none", "", false])
+  world.undo()
+  assert.deepEqual(now().slice(0, 3), ["glassy", "", true])
+  world.act(e => e.selectSkin("capsule"))
+  assert.deepEqual(now().slice(0, 3), ["glassy", "", false])
+
+  // Undone and redone while Omarchy is still at it.
+  world.slow = true
+  world.act(e => e.setBlur(false, ""))
+  world.undo()
+  while (world.answer) world.answer()
+  assert.deepEqual(now().slice(0, 3), ["glassy", "", false])
+  world.redo()
+  world.undo()
+  world.redo()
+  while (world.answer) world.answer()
+  assert.deepEqual(now().slice(0, 3), ["none", "", false])
+  world.slow = false
+
+  // A background the user changes in Omarchy is no step of Barcraft's.
+  world.act(e => e.updateField("height", 50))
+  engine.barConfig = { background: "opaque" }
+  world.undo()
+  assert.equal(engine.barConfig.background, "opaque")
+})
+
+test("a dragged slider or color is one step, and every click is its own", () => {
+  const world = createEngine()
+  const { engine } = world
+  for (const height of [30, 31, 32]) world.act(e => e.updateField("height", height), 100)
+  for (const color of ["#111111", "#222222"]) world.act(e => e.updateField("customAccent", color), 100)
+  for (let i = 0; i < 2; i++) world.act(e => e.toggleAutoHide(), 100)
+  for (const on of [true, false]) world.act(e => e.updateField("shadow", on), 100)
+  for (const mode of ["edge", "islands"]) world.act(e => e.updateField("mode", mode), 100)
+  const now = () => { const skin = engine.committedSkin; return [skin.height, skin.customAccent, skin.visibility, skin.shadow, skin.mode] }
+  const seen = []
+  while (world.undo()) seen.push(now())
+  const color = "#222222"
+  assert.deepEqual(seen, [
+    [32, color, "always", false, "edge"], [32, color, "always", false, "floating"],
+    [32, color, "always", true, "floating"], [32, color, "always", false, "floating"],
+    [32, color, "autohide", false, "floating"], [32, color, "always", false, "floating"],
+    [32, "", "always", false, "floating"], ["auto", "", "always", false, "floating"]
+  ])
+})
 
 test("every kind of change can be undone and redone", () => {
   const changes = {
@@ -399,8 +483,16 @@ test("undo says what the bar is back to, and on which display", () => {
   world.undo()
   world.undo()
   world.redo()
-  assert.deepEqual(world.notices, [["status.undone", "DP-2 · Matrix"], ["status.undone", "DP-2 · Liquid"],
-    ["status.undone", "Floating"], ["status.undone", "Liquid"]])
+  world.redo()
+  assert.deepEqual(world.notices.splice(0), [["status.undone", "DP-2 · Matrix"], ["status.undone", "DP-2 · Liquid"],
+    ["status.undone", "Floating"], ["status.redone", "Liquid"], ["status.redone", "DP-2 · Matrix"]])
+
+  // Two displays at once, while the main skin stays.
+  world.act(e => e.selectForScreen("DP-1", "crystal"))
+  world.act(e => e.clearAllMonitorSkins())
+  world.undo()
+  world.redo()
+  assert.deepEqual(world.notices, [["status.undone", "DP-1 · Crystal, DP-2 · Matrix"], ["status.redone", "DP-1 · Liquid, DP-2 · Liquid"]])
 })
 
 test("any mix of changes, saves, renames and deletions is undone and redone in order", () => {

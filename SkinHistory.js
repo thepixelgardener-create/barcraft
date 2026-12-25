@@ -8,6 +8,10 @@
 // null, `base` the hash of the file those started from, and `saved` the saved
 // skin it wears, or null. Skins are never changed, only replaced, so looks can
 // share them.
+//
+// A step that also turned a Glassy off which the user had picked in Omarchy has
+// `glassy`, whether that was on. Every other step leaves Omarchy's background
+// to the user, who may have changed it since.
 
 var MAX_LOOKS = 50
 
@@ -24,26 +28,28 @@ function same(a, b) {
 }
 
 function push(looks, look) {
-  if (looks.length > 0 && same(looks[looks.length - 1], look)) return looks
+  var last = looks[looks.length - 1]
+  if (last && same(last, look) && last.glassy === look.glassy) return looks
   return looks.concat([look]).slice(-MAX_LOOKS)
 }
 
 // The newest look that differs from the present one, and the ones before it.
 function previous(looks, now) {
   for (var i = looks.length - 1; i >= 0; i--) {
-    if (!same(looks[i], now)) return { look: looks[i], rest: looks.slice(0, i) }
+    var look = looks[i]
+    if (!same(look, now) || (look.glassy !== undefined && look.glassy !== now.glassy)) return { look: look, rest: looks.slice(0, i) }
   }
   return null
 }
 
-// The one display that differs between two looks, or "" when it's the main
-// skin or more than one.
-function changedDisplay(a, b) {
-  if (a.standard !== b.standard || a.followTheme !== b.followTheme) return ""
+// What to name after going from one look to the other: the main skin ("") if it
+// changed, else the displays that did.
+function changedDisplays(a, b) {
   var changed = Object.keys(Object.assign({}, a.targets, b.targets)).filter(function(name) {
     return !sameTarget(a.targets[name], b.targets[name])
   })
-  return changed.length === 1 ? changed[0] : ""
+  var main = a.standard !== b.standard || a.followTheme !== b.followTheme || changed.indexOf("") >= 0
+  return main || !changed.length ? [""] : changed.sort()
 }
 
 // Passes every target that is on saved skin `id` through `change`.
@@ -54,7 +60,7 @@ function updateSkin(looks, id, change) {
       var target = look.targets[name]
       targets[name] = target.id === id ? change(target) : target
     }
-    return { standard: look.standard, followTheme: look.followTheme, targets: targets }
+    return Object.assign({}, look, { targets: targets })
   })
 }
 
@@ -63,7 +69,7 @@ if (typeof module !== "undefined" && module.exports) {
     MAX_LOOKS: MAX_LOOKS,
     push: push,
     previous: previous,
-    changedDisplay: changedDisplay,
+    changedDisplays: changedDisplays,
     updateSkin: updateSkin
   }
 }

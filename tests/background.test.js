@@ -21,6 +21,9 @@ const METHODS = ["currentOmarchyBackground", "_wantsGlassy", "syncBlur", "_chang
 const skins = P.builtinSkins()
 const isBlurred = id => skins.find(skin => skin.id === id).blur
 const copy = config => JSON.parse(JSON.stringify(config))
+// Omarchy's own changes sort the keys (jq -S).
+const sorted = value => !value || typeof value !== "object" ? value : Array.isArray(value) ? value.map(sorted)
+  : Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])]))
 
 // Barcraft's engine with the functions from SkinEngine.qml and `world` around it.
 function createEngine(world) {
@@ -187,7 +190,9 @@ function simulate(ms, picks, options) {
   let now = 0
   let order = 0
   const after = (delay, run) => queue.push({ time: now + delay, order: order++, run })
-  let disk = JSON.stringify({ bar: { background: "none", barcraft: { skin: "floating" } } })
+  // The display that got its own skin first comes first here, but not in what
+  // Omarchy writes.
+  let disk = JSON.stringify({ bar: { background: "none", barcraft: { skin: "floating", monitors: { "DP-2": "islands", "DP-1": "capsule" } } } })
   let memory = JSON.parse(disk)
   let blur = false
 
@@ -253,7 +258,7 @@ function simulate(ms, picks, options) {
         const config = JSON.parse(disk)
         config.bar.background = to
         after(ms.change, () => {
-          file.changed(JSON.stringify(config))
+          file.changed(JSON.stringify(sorted(config)))
           after(5, file.reload)
           after(10, next)
         })
@@ -270,6 +275,13 @@ function simulate(ms, picks, options) {
       after(ms.start, wait)
     }
   })
+
+  // Taking the settings from shell.json is for changes made there by someone
+  // else. It ends the undo history.
+  let taken = 0
+  engine.applyConfigBlock()
+  const applyState = engine.applyState
+  engine.applyState = state => { taken++; applyState(state) }
 
   let time = 0
   for (const [id, gap] of picks) {
@@ -291,13 +303,13 @@ function simulate(ms, picks, options) {
   assert.deepEqual(memory.bar, bar)
   return {
     worn: engine.activeSkinId, saved: bar.barcraft.skin, menu: bar.barcraft.omarchyMenu,
-    background: bar.background, before: bar.barcraft.preBlurBackground || "", blur
+    background: bar.background, before: bar.barcraft.preBlurBackground || "", blur, taken
   }
 }
 
 function asked(id) {
   const blur = isBlurred(id)
-  return { worn: id, saved: id, menu: true, background: blur ? "glassy" : "none", before: blur ? "none" : "", blur }
+  return { worn: id, saved: id, menu: true, background: blur ? "glassy" : "none", before: blur ? "none" : "", blur, taken: 0 }
 }
 
 test("skins picked in any rhythm, on a disk of any speed, end up as the last one asks", () => {

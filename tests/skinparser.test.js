@@ -576,6 +576,9 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
     monitorSkins: { "DP-2": "child" },
     monitorDrafts: {},
     monitorDraftBaseHashes: {},
+    barConfig: null,
+    preBlurBackground: "",
+    _glassyBack: false,
     _undoLooks: [],
     _redoLooks: [],
     _stepOpen: false,
@@ -642,7 +645,7 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   qmlTypes(ctx, "SkinEngine.qml")
   const fns = [
     "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft",
-    "_look", "_remember", "_closeStep", "canUndo", "undo", "_stepTo", "_wear", "isUserSkin",
+    "_look", "_remember", "_closeStep", "canUndo", "undo", "_stepTo", "_wear", "isUserSkin", "_ownGlassy", "currentOmarchyBackground",
     "_draftBaseHashFor", "_setDraftBaseHash", "_captureDraftBaseHash",
     "findSkinById", "monitorSkinFor", "monitorDraftFor", "hasMonitorAssignment", "hasMonitorSkin", "hasDraftFor",
     "committedSkinFor", "skinForScreen", "standardFor", "targetBaseId", "isSkinShared",
@@ -994,6 +997,28 @@ test("shell.json state round-trips studioButtonPlaced and draft base hashes", ()
   assert.strictEqual(legacy.draftBaseHash, "")
 })
 
+test("the settings read back as the same once Omarchy has sorted them", () => {
+  const sorted = value => !value || typeof value !== "object" ? value
+    : Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])]))
+  const lookup = id => P.builtinSkins().find(skin => skin.id === id) || null
+  const draft = height => P.normalizeSkin(Object.assign(P.copySkin(lookup("islands")), { height }), "islands", "custom")
+  const text = (st, meta) => JSON.stringify(P.stateToJson(st.activeSkinId, st.followTheme, st.draft, st.prefs, st.monitors, st.standard, st.monitorDrafts, meta))
+  const written = names => {
+    const st = { activeSkinId: "frosted", followTheme: false, draft: draft(33), prefs: P.normalizePrefs({ omarchyMenu: true }), monitors: {}, standard: false, monitorDrafts: {} }
+    const meta = { studioButtonPlaced: true, preBlurBackground: "none", presetsVersion: P.PRESETS_VERSION, draftBaseHash: "a".repeat(32), monitorDraftBaseHashes: {} }
+    names.forEach((name, i) => {
+      st.monitors[name] = "capsule"
+      st.monitorDrafts[name] = draft(name.length * 5)
+      meta.monitorDraftBaseHashes[name] = "b".repeat(32)
+    })
+    return text(st, meta)
+  }
+  const saved = written(["eDP-1", "DP-2", "HDMI-A-1", "DP-1"])
+  assert.strictEqual(written(["DP-1", "HDMI-A-1", "DP-2", "eDP-1"]), saved)
+  const st = P.stateFromJson(sorted(JSON.parse(saved)), lookup)
+  assert.strictEqual(text(st, st), saved)
+})
+
 test("StudioContent resets screenTarget when edited monitor disconnects without dropping saved monitor state", () => {
   const fs = require("fs")
   const vm = require("vm")
@@ -1301,7 +1326,7 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
     "findSkinById", "monitorSkinFor", "monitorDraftFor", "hasMonitorSkin", "hasDraftFor",
     "committedSkinFor", "targetBaseId", "clearPreview",
     "updateField", "selectForScreen", "clearAllMonitorSkins",
-    "_connectedScreenNames", "anyActiveSkinWantsBlur", "currentOmarchyBackground", "setBlur"
+    "_connectedScreenNames", "anyActiveSkinWantsBlur", "currentOmarchyBackground", "_ownGlassy", "setBlur"
   ]
   vm.runInContext("var engine = this;\n" + fns.map(method).join("\n"), ctx)
 

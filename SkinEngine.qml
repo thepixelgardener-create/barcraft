@@ -637,13 +637,14 @@ Item {
       target.base = _draftBaseHashFor(name)
       target.saved = worn && isUserSkin(target.id) ? findSkinById(target.id) : null
     }
-    return { standard: standard, followTheme: followTheme, targets: targets }
+    return { standard: standard, followTheme: followTheme, targets: targets, glassy: _ownGlassy() }
   }
 
   // Called before every change to a skin. All that one click or key changes is
-  // one step, and so is a setting changed again within a second, as a slider
-  // does.
-  function _remember(edit) {
+  // one step, and so is a setting changed again within a second when it has a
+  // name in `edit`, as one with a slider does. `glassy`: the change is about to
+  // turn off the user's own Glassy, too.
+  function _remember(edit, glassy) {
     if (_stepOpen) return
     _stepOpen = true
     Qt.callLater(engine._closeStep)
@@ -652,7 +653,9 @@ Item {
     _lastEdit = edit || ""
     _lastEditAt = now
     if (goesOn) return
-    _undoLooks = SkinHistory.push(_undoLooks, _look())
+    var look = _look()
+    if (!glassy) delete look.glassy
+    _undoLooks = SkinHistory.push(_undoLooks, look)
     _redoLooks = []
   }
 
@@ -667,6 +670,7 @@ Item {
     var now = _look()
     var found = SkinHistory.previous(back ? _undoLooks : _redoLooks, now)
     if (!found) return false
+    if (found.look.glassy === undefined) delete now.glassy
     if (back) {
       _undoLooks = found.rest
       _redoLooks = SkinHistory.push(_redoLooks, now)
@@ -675,8 +679,10 @@ Item {
       _undoLooks = SkinHistory.push(_undoLooks, now)
     }
     _wear(found.look)
-    var display = SkinHistory.changedDisplay(now, found.look)
-    notice("status.undone", (display ? display + " · " : "") + currentName(display), false)
+    var names = SkinHistory.changedDisplays(now, found.look).map(function(display) {
+      return (display ? display + " · " : "") + currentName(display)
+    })
+    notice(back ? "status.undone" : "status.redone", names.join(", "), false)
     return true
   }
 
@@ -709,6 +715,7 @@ Item {
     monitorDraftBaseHashes = bases
     followTheme = look.followTheme
     standard = look.standard
+    if (look.glassy !== undefined) _setOwnGlassy(look.glassy)
     revision++
     persistState()
   }
@@ -743,7 +750,9 @@ Item {
     // Letting go of a slider where it was, say, is no edit.
     var changed = JSON.stringify(normalized) !== JSON.stringify(SkinParser.normalizeSkin(base, base.id, "custom"))
     if (!changed && !standard) return
-    _remember(target + ":" + key)
+    // A slider or a color picker sends many values, and all of them are one step.
+    var dragged = typeof value === "number" || key === "gradientTo" || key.indexOf("custom") === 0
+    _remember(dragged ? target + ":" + key : "")
     standard = false
     if (changed) {
       if (!hasDraftFor(target)) _setDraftBaseHash(target, _captureDraftBaseHash(target))
@@ -761,8 +770,9 @@ Item {
 
   function toggleAutoHide(screenName) {
     var target = normalizeTarget(screenName)
-    var base = committedSkinFor(target)
-    updateField("visibility", base.visibility === "autohide" ? "always" : "autohide", target)
+    // Omarchy standard never hides, whatever the skin under it does.
+    var hides = !standard && committedSkinFor(target).visibility === "autohide"
+    updateField("visibility", hides ? "always" : "autohide", target)
   }
 
   function _connectedScreenNames() {
@@ -813,6 +823,10 @@ Item {
       var cur = committedSkinFor(blurTarget)
       if (!cur || !cur.blur || standard) updateField("blur", true, blurTarget)
     } else {
+      if (_ownGlassy()) {
+        _remember("", true)
+        _setOwnGlassy(false)
+      }
       if (committedSkin && committedSkin.blur) updateField("blur", false, "")
       var seen = {}
       for (var d in monitorDrafts) seen[d] = true
@@ -821,7 +835,6 @@ Item {
         var ms = committedSkinFor(s)
         if (ms && ms.blur) updateField("blur", false, s)
       }
-      if (!preBlurBackground && currentOmarchyBackground() === "glassy") preBlurBackground = "none"
     }
     Qt.callLater(engine.syncBlur)
   }
@@ -855,13 +868,32 @@ Item {
   // background from before returns.
   function _wantsGlassy() { return !standard && committedBlur }
 
+  // Glassy is the user's own when there is no background from before.
+  // `_glassyBack` is one that undo is still bringing back.
+  property bool _glassyBack: false
+  function _ownGlassy() { return _glassyBack || (!preBlurBackground && currentOmarchyBackground() === "glassy") }
+
+  function _setOwnGlassy(on) {
+    if (on === _ownGlassy()) return
+    _glassyBack = on
+    if (!on && !preBlurBackground) preBlurBackground = "none"
+    Qt.callLater(engine.syncBlur)
+  }
+
   function syncBlur() {
     if (!isPrimary || !settled || _backgroundPending) return
     var current = currentOmarchyBackground()
-    if (_wantsGlassy()) {
+    if (_glassyBack) {
+      if (current !== "glassy") {
+        _changeBackground("glassy")
+        return
+      }
+      _glassyBack = false
+      preBlurBackground = ""
+      persistState()
+    } else if (_wantsGlassy()) {
       if (current !== "glassy") _changeBackground("glassy")
     } else if (current === "glassy") {
-      // With no background from before, Glassy is the user's own choice.
       if (preBlurBackground) _changeBackground(preBlurBackground)
     } else if (preBlurBackground) {
       preBlurBackground = ""
@@ -898,6 +930,7 @@ Item {
   function _backgroundDone() {
     var asked = _backgroundPending
     _backgroundPending = ""
+    if (asked === "glassy" && currentOmarchyBackground() !== asked) _glassyBack = false
     // Another skin may have been picked meanwhile. A change that failed is
     // tried again with the next one, not by itself.
     if (currentOmarchyBackground() === asked || _wantsGlassy() !== (asked === "glassy")) syncBlur()
@@ -1491,6 +1524,7 @@ Item {
     _undoLooks = []
     _redoLooks = []
     _lastEdit = ""
+    _glassyBack = false
     activeSkinId = st.activeSkinId
     followTheme = st.followTheme
     standard = !!st.standard

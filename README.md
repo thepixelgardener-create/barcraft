@@ -41,7 +41,7 @@ There is nothing else to install. **Copy** and **Paste** use `wl-clipboard`, and
 <details>
 <summary><strong>Update, check the installation or switch back to Omarchy</strong></summary>
 
-Update a GitHub installation and restart the shell, which runs the old version until then. The doctor shows the version that runs, the active skin, monitor assignments, widgets and saved-skin folder.
+Restart the shell after an update, because it keeps running the old version until then. The doctor shows which version runs, the skin on each display, the widgets and your saved skins.
 
 ```bash
 omarchy plugin update thepixelgardener.barcraft
@@ -116,8 +116,8 @@ Tested on Omarchy 4.6.3 and on its development version of 25 December 2026 (`fea
 
 - **Widgets and layout** — Barcraft uses Omarchy’s `bar.layout` in `shell.json`. Built-in widgets, the tray drawer and external layout editors work across all four screen edges.
 - **Third-party widgets** — Standalone, IPC, command and popup widgets work on replacement bars.
-- **What only Omarchy’s own bar can do** — Omarchy doesn’t give a replacement bar every background service, so a widget that asks for one may miss data. About a third of the marketplace’s most-copied bar widgets ask, and some of them have a fallback. Omarchy’s power panel shows no battery history and its agents panel no local models. Fixes for [widgets](https://github.com/omacom/omarchy/pull/13194) and [battery history](https://github.com/omacom/omarchy/pull/21626) are waiting at Omarchy. `omarchy-shell barcraft doctor` names the affected widgets on your bar.
-- **Shared settings** — Icon scale and the optional menu integration use guarded edits to `shell.toml` and `omarchy-menu.jsonc`. If the filesystem lacks atomic exchange, Barcraft leaves those files alone. Its lines go again when you switch bars or uninstall. [See every file Barcraft writes](docs/reference.md#what-barcraft-writes).
+- **What only Omarchy’s own bar can do** — Omarchy keeps some background services to its own bar. With any replacement bar, Barcraft included, the power panel has no battery history, the agents panel no local models, and some third-party widgets may miss data. `omarchy-shell barcraft doctor` names the affected widgets on your bar. Fixes for [third-party widgets](https://github.com/omacom/omarchy/pull/13194) and [battery history](https://github.com/omacom/omarchy/pull/21626) are waiting at Omarchy.
+- **Shared settings** — Icon size and the optional entries in the Omarchy menu are lines in `shell.toml` and `omarchy-menu.jsonc`. Barcraft changes only its own lines there and takes them out when you switch bars or uninstall. [See every file Barcraft writes](docs/reference.md#what-barcraft-writes).
 
 <details>
 <summary><strong>Develop from a local checkout</strong></summary>

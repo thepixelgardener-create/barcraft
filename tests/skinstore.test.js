@@ -191,6 +191,8 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     monitorSkins: {},
     monitorDrafts: {},
     monitorDraftBaseHashes: {},
+    barConfig: null,
+    _glassyBack: false,
     _undoLooks: [],
     _redoLooks: [],
     _stepOpen: false,
@@ -291,7 +293,7 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
   qmlTypes(ctx, "SkinEngine.qml")
   const fns = [
     "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft",
-    "_look", "_remember", "_closeStep", "undo", "redo", "_stepTo", "_wear", "_updateLooks",
+    "_look", "_remember", "_closeStep", "undo", "redo", "_stepTo", "_wear", "_updateLooks", "_ownGlassy", "currentOmarchyBackground",
     "_draftBaseHashFor", "_setDraftBaseHash", "_captureDraftBaseHash",
     "_rememberSavedSlug", "_forgetSavedSlug",
     "findSkinById", "isUserSkin", "monitorSkinFor", "monitorDraftFor", "hasDraftFor", "committedSkinFor",

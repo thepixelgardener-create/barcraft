@@ -149,6 +149,7 @@
   "status.importUnsupported": "Skin uses a newer format; skipped: %1",
   "status.importError": "%1",
   "status.undone": "Back to %1",
+  "status.redone": "Forward to %1",
   "status.draftReplaced": "Unsaved edits set aside. Ctrl+Z brings them back.",
   "status.importFailed": "No [bar-skin] in the clipboard",
   "status.importTooLarge": "The clipboard holds more than a skin",

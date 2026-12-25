@@ -186,6 +186,8 @@ Column {
         root.confirmOverwriteHash = expectedHash
         root.confirmOverwriteDest = String(expectedDest || "")
         overwriteTimer.restart()
+        // Save emptied the field, and has to find the same name again.
+        if (!nameField.text) nameField.text = name
       }
     }
     function onSkinRenamed(oldId, newId) {

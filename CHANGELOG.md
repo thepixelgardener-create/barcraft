@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The reference says [what 1.x keeps](docs/reference.md#what-1x-keeps): the skin format, the names of the built-in skins, the `omarchy-shell barcraft` commands and your settings.
 - Undo and redo for every change to a skin: picking one, each setting, **Paste**, **Reset** and Omarchy standard, on every display. Press `Ctrl+Z` and `Ctrl+Shift+Z` in Studio, click the arrows beside the tabs, or run `omarchy-shell barcraft undo` and `redo`. Picking another skin no longer loses unsaved edits. This replaces **Undo paste**.
 - **Your skins** also shows while it is empty, with a line on how to save one.
-- After an update Barcraft says that the shell has to restart, in a notification with a button for it, in **Behavior** and in the doctor. Omarchy runs the old version of a plugin until then (omacom/omarchy#6981), while the doctor already named the new one.
+- After an update Barcraft reminds you to restart the shell: in a notification with a **Restart shell** button, in Studio under **Behavior**, and in the doctor. Until then Omarchy keeps running the old version (omacom/omarchy#6981), although the doctor used to name the new one.
 - `omarchy-shell barcraft doctor` names widgets that didn't load, and widgets that may miss data because Omarchy keeps a background service to its own bar. The README explains that limit and links the fixes proposed to Omarchy.
 
 ### Changed
@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Paste** works again. Since 0.9.3 the button did nothing and didn't say so either, so a skin someone sent as text only worked when saved as a file.
-- The bar gets its widgets back by itself. Saving `shell.json` in place, as many editors do, or switching from another replacement bar right after a shell start could leave only the Studio button until the shell was restarted. Omarchy rebuilds the bar in those cases but hands it a widget list without components (omacom/omarchy#12516, #22666). Barcraft now notices and asks for a plugin rescan, which fills the bar again in about a second without closing panels or restarting services. A widget that never loads gets two tries and is then left alone.
+- Widgets that go missing come back by themselves in about a second. Saving `shell.json` in place, as many editors do, or switching from another replacement bar right after a shell start could leave only the Studio button until you restarted the shell (omacom/omarchy#12516, #22666). Barcraft now notices and has Omarchy load them again, without closing open panels.
 - Floating, the default skin, and Editorial are solid again after a blurred skin. Once Frosted or another blurred one had been worn, they stayed see-through until the shell restarted. They also no longer turn see-through because another display wears a blurred skin.
 - **Glass blur** in Studio turns off a Glassy bar you picked in Omarchy. The switch showed it as on, but pressing it did nothing. It also works while every display has a skin of its own, and with Omarchy standard on.
 - The gallery keeps the selected skin in view when you move through it by keyboard. When a message such as "Saved" went away, the key hints could cover the last row.
@@ -38,8 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The blur of a skin always turns on. On Omarchy 4.6.3 the bar and `omarchy-bar background glassy` turn it on at the same moment, and now and then that made the command fail and undo the change.
 - Deleting a saved skin leaves the displays that wear it as they are. Each keeps the look as unsaved edits, as the main skin already did, instead of switching to the main skin.
 - Letting go of a slider where you picked it up no longer counts as an edit.
+- **Auto-hide** turns on at the first press while Omarchy standard is on. If the skin under it hides too, the first press used to show the skin with auto-hide off.
+- When a skin file changes just as you save over it, Studio asks again and remembers the name. The second **Save** used to write a new file named after the skin you started from.
 - Gallery tiles show the frame of a signature along its whole length, and the scrollbar no longer covers their right edge.
-- German: the hint for the Omarchy menu names the place it really has there, **Aussehen → Menüleiste**, and a few texts are clearer.
+- German: the hint for the Omarchy menu names the place it really has there, **Aussehen → Menüleiste**, and several texts are clearer.
 
 ## [0.99.1] - 2026-12-13
 

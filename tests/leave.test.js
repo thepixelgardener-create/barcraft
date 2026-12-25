@@ -138,6 +138,21 @@ test("a Glassy that was the user's before Barcraft stays", t => {
   assert.deepEqual(env.calls(), [])
 })
 
+test("a Glassy the user picks while a clean-up waits stays", t => {
+  // The bar was built anew with a blurred skin on. Then a plain skin, Glassy,
+  // and another bar, all within the wait.
+  const env = setup(t, { bar: { id: ID } })
+  const later = env.configPath + ".later"
+  const config = env.config()
+  config.bar.id = "someone.else"
+  config.bar.barcraft = { skin: "floating" }
+  fs.writeFileSync(later, JSON.stringify(config))
+  env.run(env.command(), { ON_SLEEP_3: later })
+  assert.equal(env.config().bar.background, "glassy")
+  assert.deepEqual(env.calls(), [])
+  assert.equal(env.read(env.files.icons.path), env.userToml)
+})
+
 test("a file saved in the meantime keeps that save", t => {
   const env = setup(t)
   const argv = env.command()

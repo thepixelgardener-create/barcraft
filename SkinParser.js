@@ -1739,6 +1739,9 @@ function sanitizeBarBackground(value) {
   return (s === "none" || s === "opaque") ? s : ""
 }
 
+// Displays are in alphabetical order, as Omarchy sorts them whenever it changes
+// shell.json. In any other order Barcraft would take its own settings for new
+// ones, and drop what was picked since.
 function stateToJson(activeSkinId, followTheme, draft, prefs, monitors, standard, monitorDrafts, meta) {
   var p = normalizePrefs(prefs)
   var extra = meta && typeof meta === "object" && !Array.isArray(meta) ? meta : {}
@@ -1759,9 +1762,10 @@ function stateToJson(activeSkinId, followTheme, draft, prefs, monitors, standard
   if (isFinite(pv) && pv >= 1) out.presetsVersion = Math.floor(pv)
   var mons = {}
   var any = false
-  for (var screen in (monitors || {})) {
-    var name = sanitizeScreenName(screen)
-    var id = monitors[screen]
+  var screens = Object.keys(monitors || {}).sort()
+  for (var i = 0; i < screens.length; i++) {
+    var name = sanitizeScreenName(screens[i])
+    var id = monitors[screens[i]]
     if (!name || !id) continue
     mons[name] = id === "theme" ? "theme" : slugify(id)
     any = true
@@ -1774,9 +1778,10 @@ function stateToJson(activeSkinId, followTheme, draft, prefs, monitors, standard
   }
   var mDrafts = {}
   var anyDraft = false
-  for (var dScreen in (monitorDrafts || {})) {
-    var dName = sanitizeScreenName(dScreen)
-    var dSkin = monitorDrafts[dScreen]
+  var draftScreens = Object.keys(monitorDrafts || {}).sort()
+  for (var j = 0; j < draftScreens.length; j++) {
+    var dName = sanitizeScreenName(draftScreens[j])
+    var dSkin = monitorDrafts[draftScreens[j]]
     if (!dName || !dSkin || typeof dSkin !== "object") continue
     mDrafts[dName] = skinToJson(dSkin)
     anyDraft = true

@@ -171,7 +171,24 @@ Written 2026-12-25.
 - The real-shell test compares the bar's color before and after a blurred skin, over a blue wallpaper, and checks that Omarchy standard is clear.
 - It also switches to Barcraft and picks a skin as soon as it answers. The version before lost that skin every time.
 
-### 15. Release
+### 15. Review by Astra and Neon (done on `dev`, 2026-12-25)
+
+**Why.** Two reviewers went through everything since 0.99.1 before the release: Astra the code, Neon Studio, the texts and the pictures. Both were fine with trying it on the author's bar, and wanted the first, fourth and fifth point below fixed before the release.
+
+**What they found, all fixed**
+- With skins of their own on two displays, a skin picked right after another could be lost, and the undo history with it. Omarchy sorts the keys of `shell.json`, so Barcraft took its own save for someone else's. It now saves the displays in that order.
+- The clean-up after another bar takes over could undo a Glassy background picked in the meantime.
+- Undo didn't bring back a Glassy bar that **Glass blur** had turned off, and it took two quick clicks for one step.
+- With Omarchy standard on, **Auto-hide** could need two presses.
+- Saving over a skin file that changed just then lost the typed name.
+- Redo said "Back to", and undo on several displays named the main skin.
+- A few texts in the README, the changelog and the German Studio.
+
+**Tests**
+- Each bug has a test that fails without its fix. The model of `shell.json` now sorts keys as Omarchy does, and every switch in Studio has to flip when it is used.
+- 0.99.5 runs on the author's own bar since 2026-12-25, with two displays: same skin, widgets, background and settings as before the update.
+
+### 16. Release
 
 - `CHANGELOG.md`, `manifest.json` and `SkinEngine.qml` say 0.99.5. The animated marketplace preview is already on `dev` and ships with it.
 - These all pass:

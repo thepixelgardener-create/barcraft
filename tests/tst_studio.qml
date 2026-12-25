@@ -91,7 +91,7 @@ Item {
         "one display's own skin": [{ monitors: { "DP-1": "frosted" }, draft: edited("floating", { height: 40 }) }, "DP-1"],
         "one display's own edits": [{ monitorDrafts: { "DP-2": edited("islands", { height: 40 }) } }, "DP-2"],
         "displays with skins of their own": [{ monitors: { "DP-1": "capsule", "DP-2": "matrix" } }],
-        "Omarchy standard": [{ activeSkinId: "frosted", standard: true }],
+        "Omarchy standard over a skin that hides": [{ standard: true, activeSkinId: "frosted", draft: edited("frosted", { visibility: "autohide" }) }],
         "artwork only": [{ activeSkinId: "lumon" }, "", true]
       }
       const listed = ["Content", "ColorsTab", "GeometryTab", "SurfaceTab", "BehaviorTab"].map(name => read("../Studio" + name + ".qml"))
@@ -115,9 +115,9 @@ Item {
         studio.keyboardMode = true
         studio.setCurrent(item)
         // Buttons and tiles leave left and right to the cursor.
-        if (!item.navGrid && !item.triggered) verify(changes(() => item.adjust(1)) || changes(() => item.adjust(-1)), at + ": left and right do nothing")
+        if (!item.navGrid && !item.triggered) verify(works(item, () => item.adjust(1), at) || works(item, () => item.adjust(-1), at), at + ": left and right do nothing")
         // The tile of the skin that is on, and a slider that can't be automatic.
-        if (item.chosen !== true && item.autoAvailable !== false) verify(changes(() => item.activate()), at + ": does nothing")
+        if (item.chosen !== true && item.autoAvailable !== false) verify(works(item, () => item.activate(), at), at + ": does nothing")
         // Whatever Studio can make, someone else can paste.
         const back = SkinParser.inspectToml(engine.exportToml(studio.screenTarget), "back", "user", builtin)
         compare(back.errors.concat(back.adjustments), [], at)
@@ -137,7 +137,7 @@ Item {
         }
         let hit = false
         for (const y of [0.5, 0.2, 0.8])
-          for (let x = item.width - 6; x > 0 && !hit; x -= 12) hit = changes(() => click(x, item.height * y), 0)
+          for (let x = item.width - 6; x > 0 && !hit; x -= 12) hit = works(item, () => click(x, item.height * y), at, 0)
         verify(hit, at + ": no click does anything")
       })
     }
@@ -246,12 +246,27 @@ Item {
       tryCompare(engine, "activeSkinId", "ours")
       compare(height(), 33)
 
+      // One that changed in the meantime asks once more, and keeps the name.
+      engine.selectSkin("islands")
+      engine.updateField("height", 35)
+      control("skinName").activate()
+      type("ours")
+      tryVerify(() => studio.confirmOverwriteName === "ours")
+      const elsewhere = '[bar-skin]\nname = "ours"\npreset = "matrix"\nheight = 50\n'
+      Computer.files[desk.skins + "ours.toml"] = elsewhere
+      control("save").activate()
+      tryVerify(() => studio.confirmOverwriteHash === Qt.md5(elsewhere))
+      compare([height(), studio.statusError], [50, true])
+      control("save").activate()
+      tryCompare(engine, "activeSkinId", "ours")
+      compare([height(), saved()], [35, ["ours.toml"]])
+
       control("card:ours").remove()
       wait(50)
       compare(saved(), ["ours.toml"])
       control("card:ours").remove()
       tryVerify(() => saved().length === 0)
-      compare([engine.hasCustomDraft, engine.committedSkinFor("").height], [true, 33])
+      compare([engine.hasCustomDraft, engine.committedSkinFor("").height], [true, 35])
     }
 
     // A message, the key hints under it and a bar of another height all take
@@ -293,6 +308,13 @@ Item {
     function look() {
       const { skin, standard, followTheme, draft, monitors, monitorDrafts } = JSON.parse(engine.stateJson())
       return { skin, standard, followTheme, draft, monitors, monitorDrafts }
+    }
+    // Whether using <item> changes anything. A switch then has to be the other way.
+    function works(item, use, at, frames) {
+      const on = item.checked
+      if (!changes(use, frames)) return false
+      if (on !== undefined) tryCompare(item, "checked", !on, 1000, at)
+      return true
     }
     // Whether a click changes anything at all.
     function changes(click, frames = 5) {

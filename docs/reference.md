@@ -96,6 +96,7 @@ From 1.0.0 on, these only change in a 2.0:
 - `~/.config/omarchy/bar/skins/*.toml`: skins you save in the Studio.
 - `~/.config/omarchy/shell.toml`: only when a skin sets `icon-scale` != `1.00`; writes `[bar]` icon tokens marked `# barcraft` and removes them again at `1.00`.
 - **Opt-in only** (toggled off by default in Studio → Behavior → Omarchy): a fenced `// barcraft:begin` … `// barcraft:end` block in `~/.config/omarchy/extensions/omarchy-menu.jsonc`, and `~/.config/omarchy/hooks/post-update.d/barcraft-sync`. Turning a toggle off removes its managed entries. Barcraft leaves conflicting sections and modified hooks in place.
+- In `shell.toml` and `omarchy-menu.jsonc` Barcraft changes only its own lines, and only if nobody else changed the file meanwhile. On a file system that can't swap two files in one step, it leaves both alone.
 - Glass blur invokes `omarchy-bar background glassy|opaque|none`, the same switch as Omarchy's menu. That command and the shell each rewrite all of `shell.json`, so Barcraft saves its settings first and then nothing until the shell shows the new background.
 
 ### When another bar takes over

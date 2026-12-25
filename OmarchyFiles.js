@@ -799,8 +799,9 @@ var LEAVE_SCRIPT =
   "  tries=$((tries + 1)); [ \"$tries\" -lt 20 ] || exit 0; " +
   "  sleep 0.2; " +
   "done; " +
-  // A background that is no longer glassy was changed since, by the user.
-  "if [ -n \"$before\" ] && [ \"$(jq -r '.bar.background' \"$config\" 2>/dev/null)\" = glassy ]; then " +
+  // A background that is no longer glassy was changed since, by the user. So was
+  // a Glassy that the settings no longer have a background from before for.
+  "if [ -n \"$before\" ] && jq -e --arg before \"$before\" '.bar | .background == \"glassy\" and .barcraft.preBlurBackground == $before' \"$config\" >/dev/null 2>&1; then " +
   "  omarchy-bar background \"$before\" >/dev/null 2>&1 && " +
   // Forgotten once used, so it can't undo a Glassy the user picks later.
   "  bash -c '. omarchy-shell-config && commit \"del(.bar.barcraft.preBlurBackground)\"' >/dev/null 2>&1; " +
