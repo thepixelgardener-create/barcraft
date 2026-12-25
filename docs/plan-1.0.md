@@ -60,9 +60,12 @@ Written 2026-12-25.
 **Tests**
 - In the real shell, on both channels, with a widget that brings its own service: the service is there on Omarchy's bar, missing on Barcraft, and `doctor` says so. Without affected widgets the report stays quiet.
 
-### 5. Small Omarchy sync (small)
+### 5. Small Omarchy sync (done on `dev`, 2026-12-25)
 
-Add `closePopouts` (4.6.3) and `canSummonBarWidget` (dev) to `Bar.qml`. Omarchy calls both and falls back when they are missing. Dev's new notch layout waits until after 1.0.
+- The sync base is now Omarchy 4.6.3. It differed from the old base only in `closePopouts`.
+- `canSummonBarWidget` comes from dev, whose menu uses it to hide panels that have nothing to show.
+- In the real shell, on both channels, `hideAll` closes the same panels as on Omarchy's bar, and Studio too. On dev, `listOpenablePanels` gives the same list plus Barcraft.
+- Dev lines popups up with the end of the bar (`popoutAlignOf`). On floating and compact bars they look better under their icon, so that waits for the notch layout after 1.0.
 
 ### 6. The real-shell test in the repo (medium)
 

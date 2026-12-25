@@ -99,14 +99,14 @@ scripts/sync-upstream.sh                               # 3-way merge Omarchy's b
 
 - **Vendored UI kit**: `kit/` tracks [omacom/omarchy-ui](https://github.com/omacom/omarchy-ui) at a pinned revision (`kit/KIT_REV`, `9d853ab`). `KitTheme.qml` bridges shell theme colors through `kit/Theme/ThemeSource.qml` (no C++ required) and loads lazily in `BarWidget.qml` only while Studio is open. Update with `node tools/vendor-kit.js /path/to/omarchy-ui`.
 - **Safe text input**: text fields use `LineField.qml` instead of Qt's `TextInput` to avoid Qt 6.12.0's clipboard-read stall inside the shell.
-- **Upstream bar sync**: `Bar.qml` layers Barcraft onto Omarchy's bar (`upstream/VERSION` + `upstream/*.orig`, synced to Omarchy `4.6.0.r8743`), while `BarModel.js` stays identical to upstream (`BarcraftLayout.js` holds Barcraft's Studio button placement logic). After an Omarchy update, run `scripts/sync-upstream.sh` (and `--mark-synced` after resolving any conflict).
+- **Upstream bar sync**: `Bar.qml` layers Barcraft onto Omarchy's bar (`upstream/VERSION` + `upstream/*.orig`, synced to Omarchy 4.6.3). `BarModel.js` is Omarchy's with stricter input checks. Barcraft's own layout helpers live in `BarcraftLayout.js`. After an Omarchy update, run `scripts/sync-upstream.sh` (and `--mark-synced` after resolving any conflict).
 - **Engine lookup**: `BarWidget.qml` locates `barcraftEngine` by walking up its parent bar strip instead of a `.pragma library`, since Omarchy loads bar and widget entry points under distinct QML URLs.
 
 | File | Role |
 | --- | --- |
 | [`SkinParser.js`](../SkinParser.js) | TOML subset, diagnostics, validation, built-in skins, theme palette parsing, `shell.json` state |
 | [`OmarchyFiles.js`](../OmarchyFiles.js) | Verified file I/O & scanner scripts, `shell.toml` icon tokens, `omarchy-menu.jsonc` block, hook digests, clean-up when another bar takes over, semver |
-| [`BarcraftLayout.js`](../BarcraftLayout.js) | First-run Studio button placement & `restoreButton` layout helpers, and the doctor's lines about the bar's widgets (keeps `BarModel.js` zero-diff from upstream) |
+| [`BarcraftLayout.js`](../BarcraftLayout.js) | First-run Studio button placement & `restoreButton` layout helpers, and the doctor's lines about the bar's widgets (kept out of `BarModel.js`, so bar syncs stay small) |
 | [`SkinStore.qml`](../SkinStore.qml) | Verified atomic file I/O, saved-skin scanning, and `setpriv --pdeathsig` `inotifywait` directory watching |
 | [`SkinEngine.qml`](../SkinEngine.qml), [`BarcraftIntegrations.qml`](../BarcraftIntegrations.qml) | State, per-monitor drafts & saving, live previews, Clear-Bar-safe blur sync, clipboard, doctor, menu/hook/icon/update integrations |
 | [`SkinLook.qml`](../SkinLook.qml) | Resolved colors & geometry (`"auto"` included) per bar surface and thumbnail |

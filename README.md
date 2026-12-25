@@ -108,7 +108,7 @@ Don’t create a `shell.toml` for it: Omarchy would use that file instead of the
 
 ## Compatibility
 
-Tested on Omarchy 4.6 (`4.6.0.r8743` and `4.6.0.r9000`), Quickshell 0.3.2, Qt 6.12.1 and Hyprland 0.57.2.
+Tested on Omarchy 4.6.3 and on the development version `4.6.0.r9637`, with Quickshell 0.3.2, Qt 6.12.1 and Hyprland 0.57.2.
 
 - **Widgets and layout** — Barcraft uses Omarchy’s `bar.layout` in `shell.json`. Built-in widgets, the tray drawer and external layout editors work across all four screen edges.
 - **Third-party widgets** — Standalone, IPC, command and popup widgets work on replacement bars.

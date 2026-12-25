@@ -782,6 +782,23 @@ Item {
     if (activePopout === owner) activePopout = null
   }
 
+  function closePopouts() {
+    var popouts = activePopout ? [activePopout] : []
+    for (var i = 0; i < widgetHosts.length; i++) {
+      var host = widgetHosts[i]
+      var widget = host && host.activeItem
+      if (widget && widget.opened === true && popouts.indexOf(widget) === -1) popouts.push(widget)
+    }
+    for (var j = 0; j < popouts.length; j++) {
+      var popout = popouts[j]
+      try {
+        if (popout && typeof popout.close === "function") popout.close()
+      } catch (error) {
+        console.warn("bar popout close() threw:", error)
+      }
+    }
+  }
+
   // Barcraft: engine, first-run Studio button placement, and `barcraft` IPC.
   BarcraftHost {
     id: barcraftHost
@@ -1057,6 +1074,13 @@ Item {
     }
     item.open()
     return true
+  }
+
+  // Whether summonBarWidget would open something worth seeing. A panel whose
+  // hardware can be missing says so with panelAvailable.
+  function canSummonBarWidget(pluginId) {
+    var item = findPanelWidget(pluginId)
+    return !!item && item.panelAvailable !== false
   }
 
   function hideBarWidget(pluginId) {
