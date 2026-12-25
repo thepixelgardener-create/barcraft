@@ -7,6 +7,7 @@ const P = Object.assign(
   require(path.join(__dirname, "..", "OmarchyFiles.js")),
   require(path.join(__dirname, "..", "SkinParser.js"))
 )
+const H = require(path.join(__dirname, "..", "SkinHistory.js"))
 
 let passed = 0
 function test(name, fn) {
@@ -554,7 +555,8 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   const ctx = vm.createContext({
     SkinParser: P,
     OmarchyFiles: P,
-    Qt: { md5 },
+    SkinHistory: H,
+    Qt: { md5, callLater: fn => fn() },
     console,
     userSkins: [],
     skinDiagnostics: [],
@@ -563,7 +565,6 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
     legacySkinsDir: "/demo/legacy-skins",
     revision: 0,
     standard: false,
-    _standardRev: 0,
     followTheme: false,
     themeSkin: null,
     activeSkinId: "statusline",
@@ -574,7 +575,11 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
     monitorSkins: { "DP-2": "child" },
     monitorDrafts: {},
     monitorDraftBaseHashes: {},
-    pasteUndoSnapshots: {},
+    _undoLooks: [],
+    _redoLooks: [],
+    _stepOpen: false,
+    _lastEdit: "",
+    _lastEditAt: 0,
     _editTokens: {},
     _tokenEpoch: 0,
     _legacyWaits: 0,
@@ -634,13 +639,14 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   })
 
   const fns = [
-    "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft", "_setPasteUndo", "canUndoPasteFor",
+    "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft",
+    "_look", "_remember", "_closeStep", "canUndo", "undo", "_stepTo", "_wear", "isUserSkin",
     "_draftBaseHashFor", "_setDraftBaseHash", "_captureDraftBaseHash",
     "findSkinById", "monitorSkinFor", "monitorDraftFor", "hasMonitorAssignment", "hasMonitorSkin", "hasDraftFor",
     "committedSkinFor", "skinForScreen", "standardFor", "targetBaseId", "isSkinShared",
     "barSizePxOf", "edgePxOf", "zoneFor", "chosenIdFor",
-    "previewById", "clearPreview", "clearPasteUndo", "currentName", "updateField",
-    "exportToml", "importText", "undoPaste", "selectSkin", "selectForScreen", "resetTarget", "resetToPreset"
+    "previewById", "clearPreview", "currentName", "updateField",
+    "exportToml", "importText", "selectSkin", "selectForScreen", "resetTarget"
   ]
   vm.runInContext("var engine = this;\n" + fns.map(method).join("\n"), ctx)
 
@@ -704,12 +710,10 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   assert.strictEqual(ctx.committedSkinFor("DP-2").name, "Portrait")
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 44)
   assert.strictEqual(ctx.committedSkinFor("").name, "Statusline")
-  assert.strictEqual(ctx.canUndoPasteFor("DP-2"), true)
-  assert.strictEqual(ctx.canUndoPasteFor(""), false)
-  assert.strictEqual(ctx.undoPaste("DP-2"), true)
+  assert.strictEqual(ctx.undo(), true)
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 36)
 
-  // 4b) Standard preview & multi-monitor standardFor scoping + paste undo standard guard.
+  // 4b) Standard preview & multi-monitor standardFor scoping.
   ctx.previewScreen = ""
   ctx.previewSkin = P.standardSkin()
   assert.strictEqual(ctx.standardFor(""), true, "hovering Omarchy tile previews standard on Main")
@@ -724,9 +728,10 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
 
   // 5) Strict paste: typo or unknown preset alongside valid name preserves current draft and undo history.
   const prevLen = notices.length
+  const history = ctx._undoLooks
   assert.strictEqual(ctx.importText("[bar-skin]\nname = \"Broken\"\npreset = \"missing\"\n", "DP-2"), false)
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 36)
-  assert.strictEqual(ctx.canUndoPasteFor("DP-2"), false)
+  assert.strictEqual(ctx._undoLooks, history)
   assert.strictEqual(notices[prevLen].key, "status.importError")
   assert.ok(/Line 3: unknown preset "missing"/.test(notices[prevLen].arg))
 
@@ -740,18 +745,16 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   assert.strictEqual(ctx.importText("[bar-skin]\nname = \"Only Name\"\ndescription = \"Nothing\"\n", "DP-2"), false)
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 36)
 
-  // 5b) Newer format (format = 2) applies known fields, warns with skipped keys, and keeps Undo paste.
+  // 5b) Newer format (format = 2) applies known fields, warns with skipped keys, and can be undone.
   assert.strictEqual(ctx.importText("[bar-skin]\nformat = 2\nname = \"Future\"\nheight = 42\nglow = 0.5\n", "DP-2"), true)
   assert.strictEqual(ctx.committedSkinFor("DP-2").name, "Future")
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 42)
-  assert.strictEqual(ctx.canUndoPasteFor("DP-2"), true)
   assert.strictEqual(notices[notices.length - 1].key, "status.importedAdjusted")
   assert.ok(/glow/.test(notices[notices.length - 1].arg))
-  // A subsequent broken paste must leave both the Future draft AND its Undo snapshot untouched.
+  // A subsequent broken paste must leave both the Future draft AND the way back untouched.
   assert.strictEqual(ctx.importText("[bar-skin]\nname = \"Bad\"\npreset = \"nope\"\n", "DP-2"), false)
   assert.strictEqual(ctx.committedSkinFor("DP-2").name, "Future")
-  assert.strictEqual(ctx.canUndoPasteFor("DP-2"), true)
-  assert.strictEqual(ctx.undoPaste("DP-2"), true)
+  assert.strictEqual(ctx.undo(), true)
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 36)
 
   // 6) Clamped value paste applies skin and reports the adjustment.
@@ -761,7 +764,7 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   assert.ok(/Line 3: height adjusted to 56/.test(notices[notices.length - 1].arg))
 
   // 7) Undo on Main skin restores Statusline, leaving DP-2 draft intact.
-  assert.strictEqual(ctx.undoPaste(""), true)
+  assert.strictEqual(ctx.undo(), true)
   assert.strictEqual(ctx.committedSkin.name, "Statusline")
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 36)
 
@@ -776,15 +779,11 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   assert.strictEqual(ctx.committedSkinFor("DP-2").name, "Statusline")
   ctx.selectForScreen("DP-2", "")
   assert.strictEqual(ctx.hasMonitorAssignment("DP-2"), false)
-  // Reset discards the Main draft but leaves Omarchy standard on; resetToPreset switches it off.
+  // Reset discards the Main draft but leaves Omarchy standard on.
   ctx.standard = true
   ctx.hasCustomDraft = true
   ctx.resetTarget("")
   assert.strictEqual(ctx.standard, true)
-  assert.strictEqual(ctx.hasCustomDraft, false)
-  ctx.hasCustomDraft = true
-  ctx.resetToPreset()
-  assert.strictEqual(ctx.standard, false)
   assert.strictEqual(ctx.hasCustomDraft, false)
 })
 
@@ -1261,7 +1260,6 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
     builtinSkins: P.builtinSkins(),
     revision: 0,
     standard: false,
-    _standardRev: 0,
     followTheme: false,
     themeSkin: null,
     activeSkinId: "capsule",
@@ -1271,7 +1269,7 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
     monitorSkins: { "eDP-1": "capsule", "HDMI-A-1": "frosted" },
     monitorDrafts: {},
     monitorDraftBaseHashes: {},
-    pasteUndoSnapshots: { "": { activeSkinId: "floating" }, "HDMI-A-1": { monitorId: "capsule" } },
+    _remember() {},
     _editTokens: {},
     _tokenEpoch: 0,
     previewSkin: null,
@@ -1292,10 +1290,10 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
     }
   })
   const fns = [
-    "normalizeTarget", "_bumpToken", "_setMonitorDraft", "_setPasteUndo",
+    "normalizeTarget", "_bumpToken", "_setMonitorDraft",
     "_draftBaseHashFor", "_setDraftBaseHash", "_captureDraftBaseHash",
     "findSkinById", "monitorSkinFor", "monitorDraftFor", "hasMonitorSkin", "hasDraftFor",
-    "committedSkinFor", "targetBaseId", "clearPreview", "clearPasteUndo",
+    "committedSkinFor", "targetBaseId", "clearPreview",
     "updateField", "selectForScreen", "clearAllMonitorSkins",
     "_connectedScreenNames", "anyActiveSkinWantsBlur", "setBlur"
   ]
@@ -1327,15 +1325,13 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
   ctx.monitorDrafts = {}
   assert.strictEqual(ctx.anyActiveSkinWantsBlur(), false)
 
-  // clearAllMonitorSkins hands all displays back to Main while keeping Main's paste undo.
+  // clearAllMonitorSkins hands all displays back to Main.
   ctx.monitorDrafts = { "HDMI-A-1": P.normalizeSkin({ id: "capsule", radius: 20 }, "capsule", "custom") }
   ctx.monitorDraftBaseHashes = { "HDMI-A-1": "0123456789abcdef0123456789abcdef" }
   ctx.clearAllMonitorSkins()
   assert.strictEqual(JSON.stringify(ctx.monitorSkins), "{}")
   assert.strictEqual(JSON.stringify(ctx.monitorDrafts), "{}")
   assert.strictEqual(JSON.stringify(ctx.monitorDraftBaseHashes), "{}")
-  assert.ok(ctx.pasteUndoSnapshots[""])
-  assert.strictEqual(ctx.pasteUndoSnapshots["HDMI-A-1"], undefined)
   assert.ok(persists >= 1)
 })
 
@@ -1754,7 +1750,7 @@ test("signature changes switch default ink while retaining explicit custom ink",
   const fn = text.match(/^  (function updateField\([^\n]*\) \{[\s\S]*?^  \})/m)[1]
   const ctx = vm.createContext({
     SkinParser: P, normalizeTarget: () => "", clearPreview() {}, hasDraftFor: () => true,
-    committedSkinFor: () => ctx.customSkin, _bumpToken() {}, persistDebounce: { restart() {} },
+    committedSkinFor: () => ctx.customSkin, _remember() {}, _bumpToken() {}, persistDebounce: { restart() {} },
     revision: 0, customSkin: P.builtinSkins().find(s => s.id === "farbenlehre")
   })
   vm.runInContext(fn, ctx)

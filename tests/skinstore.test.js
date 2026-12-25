@@ -16,6 +16,7 @@ const P = Object.assign(
   require(path.join(__dirname, "..", "OmarchyFiles.js")),
   require(path.join(__dirname, "..", "SkinParser.js"))
 )
+const H = require(path.join(__dirname, "..", "SkinHistory.js"))
 
 let passed = 0
 function test(name, fn) {
@@ -164,7 +165,8 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
   const hashes = {}
   const ctx = vm.createContext({
     SkinParser: P,
-    Qt: { md5 },
+    SkinHistory: H,
+    Qt: { md5, callLater: fn => fn() },
     console,
     userSkins: [],
     builtinSkins: P.builtinSkins(),
@@ -180,7 +182,6 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     _renamedSkinIds: {},
     _initialScanDone: true,
     presetsVersion: P.PRESETS_VERSION,
-    _standardRev: 0,
     studioButtonPlaced: true,
     preBlurBackground: "",
     hasCustomDraft: false,
@@ -189,7 +190,11 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     monitorSkins: {},
     monitorDrafts: {},
     monitorDraftBaseHashes: {},
-    pasteUndoSnapshots: {},
+    _undoLooks: [],
+    _redoLooks: [],
+    _stepOpen: false,
+    _lastEdit: "",
+    _lastEditAt: 0,
     _editTokens: {},
     _tokenEpoch: 0,
     _legacyWaits: 0,
@@ -283,14 +288,15 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     get() { return (ctx.previewSkin && ctx.previewScreen === "") ? ctx.previewSkin : ctx.committedSkin }
   })
   const fns = [
-    "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft", "_setPasteUndo",
+    "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft",
+    "_look", "_remember", "_closeStep", "undo", "redo", "_stepTo", "_wear", "_updateLooks",
     "_draftBaseHashFor", "_setDraftBaseHash", "_captureDraftBaseHash",
     "_rememberSavedSlug", "_forgetSavedSlug",
     "findSkinById", "isUserSkin", "monitorSkinFor", "monitorDraftFor", "hasDraftFor", "committedSkinFor",
     "standardFor", "currentName",
-    "targetBaseId", "isSkinShared", "clearPreview", "clearPasteUndo",
+    "targetBaseId", "isSkinShared", "clearPreview",
     "builtinIdTaken", "slugForName", "skinPath", "replaceUserSkin",
-    "selectSkin", "selectForScreen", "updateField", "resetTarget", "importText", "undoPaste",
+    "selectSkin", "selectForScreen", "updateField", "resetTarget", "importText",
     "exportToml", "copyToml",
     "saveUserSkin", "renameUserSkin", "deleteSnapshotFor", "deleteUserSkin",
     "stateJson", "applyState", "_migrateRenamedIds"
@@ -902,8 +908,8 @@ test("per-monitor draft blocks external overwrite after rescan, and paste+undo p
     assert.strictEqual(pasteSave.ok, false)
     assert.strictEqual(pasteSave.needsConfirm, true)
 
-    // Undo paste restores the earlier draft (height 44) AND its original base hash.
-    assert.strictEqual(h.ctx.undoPaste("DP-2"), true)
+    // Undo restores the earlier draft (height 44) AND its original base hash.
+    assert.strictEqual(h.ctx.undo(), true)
     assert.strictEqual(h.ctx.committedSkinFor("DP-2").height, 44)
     assert.strictEqual(h.ctx.monitorDraftBaseHashes["DP-2"], md5(initial))
 
@@ -1629,7 +1635,6 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
       settled: false,
       _tokenEpoch: 0,
       revision: 0,
-      pasteUndoSnapshots: {},
       legacyStateView: { path: "/tmp/barcraft.toml", settled: true, loaded: !!activeText, text: () => activeText || "" },
       legacyMigratedView: { path: "/tmp/barcraft.toml.migrated", settled: true, loaded: !!migratedText, text: () => migratedText || "" },
       loadTimer: { restart() {} },
@@ -1654,7 +1659,6 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
           done(entry.status, entry.text)
         }
       },
-      clearPasteUndo() {},
       findSkinById: id => P.builtinSkins().find(s => s.id === id) || null,
       _migrateRenamedIds() {},
       _rescanIfPinnedMissing() {},

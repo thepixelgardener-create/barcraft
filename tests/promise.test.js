@@ -115,7 +115,7 @@ test("the commands keep their names, arguments and kinds of answer", () => {
   const commands = Array.from(ipc.matchAll(/^    function (\w+\([^)]*\): \w+)/gm), match => match[1])
   for (const command of ["ping(): string", "current(): string", "doctor(): string", "reveal(): void", "studio(tab: string): void",
     "restoreButton(): string", "toggleAutoHide(): void", "next(): string", "setSkin(id: string): void", "followTheme(): void",
-    "toggleStandard(): void"]) assert.ok(commands.includes(command), command)
+    "toggleStandard(): void", "undo(): string", "redo(): string"]) assert.ok(commands.includes(command), command)
   // Each is in the docs.
   for (const command of commands) assert.match(read("docs/reference.md"), new RegExp("^omarchy-shell barcraft " + command.split("(")[0] + "\\b", "m"))
 })

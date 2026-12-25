@@ -95,7 +95,21 @@ Written 2026-12-25.
 - [What 1.x keeps](reference.md#what-1x-keeps): the skin format with its keys, values and ranges, the names of the built-in skins, the `omarchy-shell barcraft` commands and the settings.
 - `tests/promise.test.js` holds the lists and fails when something on them breaks.
 
-### 9. Release text (small)
+### 9. Undo for every change (done on `dev`, 2026-12-25)
+
+**Why.** Only a paste could be undone. Picking another skin over unsaved edits lost them.
+
+**Do**
+- [SkinHistory.js](../SkinHistory.js) keeps the last 50 looks of all displays, until the shell restarts. `Ctrl+Z`, `Ctrl+Shift+Z`, two arrows beside the tabs, and `omarchy-shell barcraft undo` and `redo` move through them.
+- All that one click or key changes is one step, and so is a slider however far it moves.
+- Skin files are never touched. A skin overwritten or deleted since comes back as unsaved edits.
+- **Your skins** shows while it is empty, with a line on how to save one.
+
+**Tests**
+- `tests/undo.test.js` runs the engine's real functions, with 300 random rounds of changes, saves, renames and deletions on the main skin and two displays. 42 deliberate breaks are all noticed.
+- In the real shell, on both channels: with real key presses in Studio, and undo of a blurred skin takes Omarchy's background along.
+
+### 10. Release text (small)
 
 - `preview.webp` still says "9 built-in skins". There are 27.
 - Shorten the description in `manifest.json`.
@@ -103,7 +117,7 @@ Written 2026-12-25.
 - `docs/reference.md`: `omarchy bar defaults` resets the settings, not `omarchy bar reset`.
 - German: "Aussehen" instead of "Darstellung" in the menu hint, "Motiv mit Theme einfärben" instead of "Kunst im Theme einfärben", and check the three uses of "geteilt".
 
-### 10. Release
+### 11. Release
 
 - `CHANGELOG.md` and `manifest.json` say 0.99.5. The animated marketplace preview is already on `dev` and ships with it.
 - These all pass:
@@ -124,8 +138,6 @@ Written 2026-12-25.
 
 ## If there's time
 
-- Show "Your skins" when it is still empty, with a line on how to save one.
-- Undo for every skin change, not only for a paste.
 - Retro 82 draws as a plain grey strip. Give it a design of its own.
 
 ## After 1.0

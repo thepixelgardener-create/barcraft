@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The [animated marketplace preview](preview.gif) shows the same widgets in four skins — Tokyo Night, Last Horizon, Jade Horse and Gargantuan.
 - The reference says [what 1.x keeps](docs/reference.md#what-1x-keeps): the skin format, the names of the built-in skins, the `omarchy-shell barcraft` commands and your settings.
+- Undo and redo for every change to a skin: picking one, each setting, **Paste**, **Reset** and Omarchy standard, on every display. Press `Ctrl+Z` and `Ctrl+Shift+Z` in Studio, click the arrows beside the tabs, or run `omarchy-shell barcraft undo` and `redo`. Picking another skin no longer loses unsaved edits. This replaces **Undo paste**.
+- **Your skins** also shows while it is empty, with a line on how to save one.
 - `omarchy-shell barcraft doctor` names widgets that didn't load, and widgets that may miss data because Omarchy keeps a background service to its own bar. The README explains that limit and links the fixes proposed to Omarchy.
 
 ### Changed
@@ -25,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Glassy bar you pick yourself stays. If you had used a blurred skin before, the next shell start set the background back to what it was before that skin.
 - Skins picked quickly one after the other end up right. Going from a blurred skin to a plain one and back within a moment could leave the bar blurred or the blur missing, and on a slow disk even bring back the skin you had just left. Barcraft and Omarchy's `omarchy-bar background` each rewrite all of `shell.json`, so now one waits for the other.
 - The blur of a skin always turns on. On Omarchy 4.6.3 the bar and `omarchy-bar background glassy` turn it on at the same moment, and now and then that made the command fail and undo the change.
+- Deleting a saved skin leaves the displays that wear it as they are. Each keeps the look as unsaved edits, as the main skin already did, instead of switching to the main skin.
+- Letting go of a slider where you picked it up no longer counts as an edit.
 
 ## [0.99.1] - 2026-12-13
 

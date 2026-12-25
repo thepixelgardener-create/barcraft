@@ -197,9 +197,11 @@ look() {
 # Whether that is <look>, and stays so: before a change is through, the old one
 # can look like the right one.
 rests_at() { [[ $(look) == "$1" ]] && sleep 0.6 && [[ $(look) == "$1" ]]; }
+plain="floating floating none - off"
+blurred="frosted frosted glassy none on"
 
 keeps_up_with_quick_picks() {
-  local plain="floating floating none - off" blurred="frosted frosted glassy none on" gap
+  local gap
   for gap in 0 0.05 0.1 0.2; do
     barcraft setSkin frosted; sleep "$gap"; barcraft setSkin floating
     within 5 rests_at "$plain" || { echo "#   to a plain skin after $gap s: $(look)"; return 1; }
@@ -210,6 +212,14 @@ keeps_up_with_quick_picks() {
     barcraft setSkin floating
     within 5 rests_at "$plain" || { echo "#   to a plain skin: $(look)"; return 1; }
   done
+}
+
+undoes_and_redoes() {
+  barcraft setSkin frosted
+  within 5 rests_at "$blurred" &&
+    [[ $(barcraft undo) == Floating ]] && within 5 rests_at "$plain" &&
+    [[ $(barcraft redo) == Frosted ]] && within 5 rests_at "$blurred" &&
+    [[ $(barcraft redo) == "nothing to redo" ]] || { echo "#   $(look)"; return 1; }
 }
 
 reports_healthy() {
@@ -294,6 +304,7 @@ check "a Glassy the user picks stays through a restart" background glassy
 run omarchy-bar background none
 sleep 1
 check "skins picked quickly one after the other end up right" keeps_up_with_quick_picks
+check "undo and redo take Omarchy's background along" undoes_and_redoes
 
 mkdir -p "$omarchy_home/bar/skins"
 printf '[bar-skin]\nformat = 1\nname = "Big Glass"\npreset = "frosted"\nicon-scale = 1.30\n' >"$omarchy_home/bar/skins/big-glass.toml"

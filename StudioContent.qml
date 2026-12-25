@@ -16,7 +16,8 @@ import "kit/Ui" as O
 //
 // Keyboard: arrows or hjkl move the cursor, Left/Right adjust the row under
 // it, Return or Space activates, 1-5 pick a tab, R renames and Delete removes
-// a saved skin, Esc closes, Tab moves to the next panel on the bar.
+// a saved skin, Ctrl+Z takes back the last change (with Shift, brings it back),
+// Esc closes, Tab moves to the next panel on the bar.
 Column {
   id: root
 
@@ -244,14 +245,11 @@ Column {
 
   readonly property var tabs: ["presets", "colors", "geometry", "surface", "behavior"]
   readonly property bool hasUnsavedDraft: !!root.engine && root.engine.revision >= 0
-    && (root.engine.hasDraftFor(root.screenTarget) || root.engine.canUndoPasteFor(root.screenTarget))
-  readonly property bool hasMainUnsavedDraft: !!root.engine && root.engine.revision >= 0
-    && (root.engine.hasDraftFor("") || root.engine.canUndoPasteFor(""))
-  readonly property bool hasOtherMainDraft: root.screenTarget !== "" && !root.hasUnsavedDraft && root.hasMainUnsavedDraft
-  readonly property bool canUndoPasteHere: !!root.engine && root.engine.revision >= 0
-    && root.engine.canUndoPasteFor(root.screenTarget)
-  readonly property bool mainCanUndoPaste: !!root.engine && root.engine.revision >= 0
-    && root.engine.canUndoPasteFor("")
+    && root.engine.hasDraftFor(root.screenTarget)
+  readonly property bool hasOtherMainDraft: root.screenTarget !== "" && !root.hasUnsavedDraft
+    && !!root.engine && root.engine.revision >= 0 && root.engine.hasDraftFor("")
+  readonly property bool canUndo: !!root.engine && root.engine.revision >= 0 && root.engine.canUndo()
+  readonly property bool canRedo: !!root.engine && root.engine.revision >= 0 && root.engine.canRedo()
   readonly property var themeSkinErrors: root.engine && root.engine.themeSkinInspection
     && root.engine.themeSkinInspection.errors ? root.engine.themeSkinInspection.errors : []
   readonly property int themeSkinErrorCount: root.engine && root.engine.themeSkinInspection
@@ -307,8 +305,7 @@ Column {
 
   function pickSkin(id, isUser) {
     if (!engine) return
-    pendingPreview = ""
-    previewTimer.stop()
+    stopPreview()
     if (artworkOnly) {
       if (artworkBase && artworkBase.art === id && !engine.standard) engine.clearPreview()
       else engine.updateField("art", id, screenTarget)
@@ -318,8 +315,32 @@ Column {
       engine.setStandard(!engine.standard)
       return
     }
-    if (screenTarget === "") engine.selectSkin(id)
-    else engine.selectForScreen(screenTarget, id)
+    replaceSkin(function() {
+      if (root.screenTarget === "") root.engine.selectSkin(id)
+      else root.engine.selectForScreen(root.screenTarget, id)
+    })
+  }
+
+  // Unsaved edits aren't lost when another skin takes their place. Says so.
+  function replaceSkin(change) {
+    var hadDraft = engine.hasDraftFor(screenTarget)
+    change()
+    if (hadDraft && !engine.hasDraftFor(screenTarget)) showStatus(tr("status.draftReplaced"), false)
+  }
+
+  function undo() {
+    stopPreview()
+    if (engine) engine.undo()
+  }
+
+  function redo() {
+    stopPreview()
+    if (engine) engine.redo()
+  }
+
+  function stopPreview() {
+    pendingPreview = ""
+    previewTimer.stop()
   }
 
   function chosenId() {
@@ -520,7 +541,16 @@ Column {
     if (navCurrent && navCurrent.visible) navCurrent.remove()
   }
 
-  function navText(t) {
+  function navText(t, modifiers) {
+    if (modifiers & Qt.ControlModifier) {
+      // With Ctrl held, Z arrives as the control character U+001A and Y as U+0019.
+      if (t === "\u0019" || t === "y") redo()
+      else if (t === "\u001a" || t === "z" || t === "Z") {
+        if (modifiers & Qt.ShiftModifier) redo()
+        else undo()
+      }
+      return
+    }
     var n = parseInt(t, 10)
     if (n >= 1 && n <= tabs.length) { setTab(tabs[n - 1]); return }
     if (navCurrent && navCurrent.visible) navCurrent.textKey(t)
@@ -632,6 +662,26 @@ Column {
       onActiveFocusChanged: if (activeFocus) root.restoreKeys()
       onActivated: function(index) { root.setTab(root.tabs[index]) }
     }
+
+    // There once a skin was changed. The keyboard has Ctrl+Z.
+    Row {
+      anchors.right: parent.right
+      anchors.verticalCenter: parent.verticalCenter
+      visible: root.canUndo || root.canRedo
+
+      StepButton {
+        enabled: root.canUndo
+        iconText: "󰕌"
+        tooltipText: root.tr("tooltip.undo", "Undo (Ctrl+Z)")
+        onClicked: root.undo()
+      }
+      StepButton {
+        enabled: root.canRedo
+        iconText: "󰑎"
+        tooltipText: root.tr("tooltip.redo", "Redo (Ctrl+Shift+Z)")
+        onClicked: root.redo()
+      }
+    }
   }
 
   // Target selector pinned across all five tabs when multiple monitors exist.
@@ -673,7 +723,7 @@ Column {
         inHeader: true
         visible: !!root.engine && root.engine.revision >= 0 && root.engine.hasMonitorAssignment(root.screenTarget)
         text: root.tr("action.useMain", "Use main skin")
-        onTriggered: if (root.engine) root.engine.selectForScreen(root.screenTarget, "")
+        onTriggered: if (root.engine) root.replaceSkin(function() { root.engine.selectForScreen(root.screenTarget, "") })
       }
     }
 
@@ -833,7 +883,7 @@ Column {
         label: root.tr("label.followTheme", "Follow theme skin")
         hint: root.tr("label.followThemeHint", "")
         checked: root.engine ? root.engine.followTheme : true
-        onToggled: if (root.engine) root.engine.setFollowTheme(!root.engine.followTheme)
+        onToggled: if (root.engine) root.replaceSkin(function() { root.engine.setFollowTheme(!root.engine.followTheme) })
       }
 
       // Keep personal skins within reach as the bundled gallery grows.
@@ -842,6 +892,7 @@ Column {
         title: root.tr("section.user", "Your skins")
         skins: !root.artworkOnly && root.engine ? root.engine.userSkins : []
         saved: true
+        emptyText: root.artworkOnly ? "" : root.tr("hint.noSavedSkins", "Change a setting, name your skin at the bottom and press Save.")
       }
       SkinGroup {
         studio: root
@@ -994,7 +1045,7 @@ Column {
           navKey: "save"
           inFooter: true
           text: root.tr("action.save", "Save")
-          selected: nameField.text.trim().length > 0 || root.canUndoPasteHere
+          selected: nameField.text.trim().length > 0
           onTriggered: root.saveSkin()
         }
       }
@@ -1005,32 +1056,13 @@ Column {
 
         HintText {
           Layout.fillWidth: true
-          text: root.canUndoPasteHere
-            ? root.tr("hint.pastedDraft", "Pasted skin — save to keep it, or undo to go back")
-            : root.tr("hint.editedDraft", "Unsaved edits — save as a skin, or reset")
-        }
-
-        StudioActionButton {
-          studio: root
-          navKey: "undoPaste"
-          inFooter: true
-          visible: root.canUndoPasteHere
-          text: root.tr("action.undoPaste", "Undo paste")
-          iconText: "󰕌"
-          onTriggered: {
-            if (nameField.activeFocus) {
-              nameField.focus = false
-              root.restoreKeys()
-            }
-            if (root.engine) root.engine.undoPaste(root.screenTarget)
-          }
+          text: root.tr("hint.editedDraft", "Unsaved edits — save as a skin, or reset")
         }
 
         StudioActionButton {
           studio: root
           navKey: "reset"
           inFooter: true
-          visible: !root.canUndoPasteHere
           text: root.tr("action.reset", "Reset")
           iconText: "󰜉"
           onTriggered: {
@@ -1074,15 +1106,9 @@ Column {
         studio: root
         navKey: "resetMainDraft"
         inFooter: true
-        text: root.mainCanUndoPaste
-          ? root.tr("action.undoPaste", "Undo paste")
-          : root.tr("action.reset", "Reset")
-        iconText: root.mainCanUndoPaste ? "󰕌" : "󰜉"
-        onTriggered: {
-          if (!root.engine) return
-          if (root.mainCanUndoPaste) root.engine.undoPaste("")
-          else root.engine.resetTarget("")
-        }
+        text: root.tr("action.reset", "Reset")
+        iconText: "󰜉"
+        onTriggered: if (root.engine) root.engine.resetTarget("")
       }
     }
   }
@@ -1114,7 +1140,7 @@ Column {
         { keys: "Left+Right", label: root.tr("keys.adjust", "adjust") },
         { keys: "Enter", label: root.tr("keys.pick", "pick") },
         { keys: "1-5", label: root.tr("keys.tabs", "tabs") }
-      ].concat(root.activeTab !== "presets" ? [] : root.artworkOnly ? [
+      ].concat(root.canUndo ? [{ keys: "Ctrl+Z", label: root.tr("keys.undo", "undo") }] : []).concat(root.activeTab !== "presets" ? [] : root.artworkOnly ? [
         { keys: "Delete", label: root.tr("keys.clearArt", "clear art") }
       ] : [
         { keys: "R", label: root.tr("keys.rename", "rename") },
@@ -1148,17 +1174,25 @@ Column {
     required property string title
     required property var skins
     property bool saved: false
+    // Shown in place of the skins while there are none.
+    property string emptyText: ""
 
     width: parent.width
     spacing: Style.spacing.sm
-    visible: skins.length > 0
+    visible: skins.length > 0 || emptyText !== ""
 
     O.PanelSectionHeader {
       width: parent.width
       foreground: group.studio.fg
       text: group.title
     }
+    HintText {
+      visible: group.skins.length === 0
+      width: parent.width
+      text: group.emptyText
+    }
     Grid {
+      visible: group.skins.length > 0
       width: parent.width
       columns: 4
       columnSpacing: Style.spacing.sm
@@ -1178,6 +1212,12 @@ Column {
         }
       }
     }
+  }
+
+  component StepButton: O.Button {
+    height: tabBar.height - Style.spacing.xs
+    horizontalPadding: Style.spacing.xs
+    opacity: enabled ? 1 : 0.4
   }
 
   component HintText: Text {

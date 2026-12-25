@@ -161,6 +161,11 @@ Item {
     printErrors: false
   }
 
+  function announced() {
+    skin.announce()
+    return skin.currentName()
+  }
+
   // Called by a widget whose component went missing or arrived.
   function checkWidgets() { repair.schedule() }
 
@@ -204,6 +209,9 @@ Item {
     function next(): string { var name = skin.cycleSkin(); skin.announce(); return name }
     function setSkin(id: string): void { if (skin.selectSkin(id)) skin.announce() }
     function followTheme(): void { skin.setFollowTheme(true); skin.announce() }
+    // Back to before the last change to a skin, and forward again.
+    function undo(): string { return skin.undo() ? host.announced() : "nothing to undo" }
+    function redo(): string { return skin.redo() ? host.announced() : "nothing to redo" }
     // Omarchy's own bar look on or off; skins stay for when it goes off.
     function toggleStandard(): void { skin.setStandard(!skin.standard); skin.announce() }
   }

@@ -33,7 +33,6 @@ function createEngine(world) {
     monitorSkins: {}, monitorDrafts: {}, monitorDraftBaseHashes: {},
     barGlassy: false, barTransparent: true, revision: 0, _tokenEpoch: 0,
     _backgroundPending: "", _backgroundBefore: "", _backgroundChecks: 0, _lastConfigJson: "", _savedJson: "",
-    clearPasteUndo() {},
     findSkinById: id => skins.find(skin => skin.id === id) || null
   }, Object.assign({
     committedBlur: { get() { return isBlurred(this.activeSkinId) } },

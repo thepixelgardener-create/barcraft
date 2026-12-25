@@ -9,9 +9,22 @@ Barcraft Studio is an Omarchy keyboard panel:
 - `Return` / `Space` — pick skin, activate control, or toggle a slider's **Auto**
 - `1`–`5` — jump to **Skins · Colors · Layout · Effects · Behavior**
 - `R` / `Del` — rename or delete a saved skin
+- `Ctrl+Z` / `Ctrl+Shift+Z` — [undo or redo](#undo) a change to a skin
 - `Del` on a tile in **Skins → Artwork only** — clear the artwork
 - `Esc` — close panel
 - `Tab` — move to the next bar panel
+
+---
+
+## Undo
+
+Undo takes back the last change to a skin, whichever display it was on: picking one, each setting you change, **Paste**, **Reset**, **Use main skin** and Omarchy standard. Picking another skin over unsaved edits doesn't lose them either.
+
+Press `Ctrl+Z` in Studio, click the arrows beside the tabs, or run `omarchy-shell barcraft undo`.
+
+- The last 50 changes are kept until the shell restarts.
+- A saved skin you have overwritten or deleted since comes back as unsaved edits, with what it held at the time.
+- Skin files stay as they are, and so do auto-hide timing, the Omarchy menu and the update check.
 
 ---
 
@@ -38,6 +51,8 @@ omarchy-shell barcraft setSkin statusline              # any skin id, "standard"
 omarchy-shell barcraft toggleStandard                  # Omarchy's own bar look on/off
 omarchy-shell barcraft toggleAutoHide
 omarchy-shell barcraft followTheme
+omarchy-shell barcraft undo                            # back to before the last change to a skin; prints the skin now on, or nothing to undo
+omarchy-shell barcraft redo                            # and forward again
 omarchy-shell barcraft current                         # prints the skin id, "standard", "theme" or "draft"
 omarchy-shell barcraft doctor                          # health report, with widgets that didn't load or miss a service
 omarchy-shell barcraft ping                            # prints ok while Barcraft is the bar
@@ -103,6 +118,7 @@ node tests/skinstore.test.js                           # atomic file I/O, race-s
 node tests/background.test.js                          # Omarchy's Glassy with blurred skins, picked in any rhythm and saved to slow disks
 node tests/leave.test.js                               # what goes back to Omarchy when another bar takes over
 node tests/promise.test.js                             # what every 1.x keeps: skin format, names, commands, settings
+node tests/undo.test.js                                # undo and redo on every display, also past saves, renames and deletions
 ./scripts/qmllint.sh                                   # Qt 6 qmllint gate matching Omarchy's shell/.qmllint.ini
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input tests
 tests/real-shell.sh                                    # installs and uses Barcraft in Omarchy's hidden test session, on the latest release and on dev

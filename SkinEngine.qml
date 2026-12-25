@@ -5,6 +5,7 @@ import qs.Commons
 import qs.Commons as Commons
 import "SkinParser.js" as SkinParser
 import "OmarchyFiles.js" as OmarchyFiles
+import "SkinHistory.js" as SkinHistory
 
 // Barcraft's state: the chosen skin, saved skins, preferences, per-monitor
 // skins and drafts, and the live preview. The bar owns the primary engine; the
@@ -77,11 +78,7 @@ Item {
   property int _backgroundChecks: 0
   readonly property bool changingBackground: _backgroundPending !== ""
   property int presetsVersion: SkinParser.PRESETS_VERSION
-  property int _standardRev: 0
-  onStandardChanged: {
-    _standardRev++
-    if (isPrimary && settled) Qt.callLater(engine.syncBlur)
-  }
+  onStandardChanged: if (isPrimary && settled) Qt.callLater(engine.syncBlur)
   // Open Studio panels editing this engine. While any is open the bar holds
   // its surface still, so live resizes don't blank the strip (Bar.qml).
   property int studioHolds: 0
@@ -107,9 +104,13 @@ Item {
   property var monitorDrafts: ({})
   // screen name -> MD5 of the on-disk skin file that screen's draft started from.
   property var monitorDraftBaseHashes: ({})
-  // One-step undo checkpoints per target ("" for main skin, or screen name).
-  property var pasteUndoSnapshots: ({})
-  readonly property bool canUndoPaste: canUndoPasteFor("")
+  // Looks that undo goes back to, newest last, and the ones it came from
+  // (SkinHistory.js). They last until the shell restarts.
+  property var _undoLooks: []
+  property var _redoLooks: []
+  property bool _stepOpen: false
+  property string _lastEdit: ""
+  property double _lastEditAt: 0
   // Monotonic edit token per target so an async save never clobbers newer edits.
   property var _editTokens: ({})
   property var prefs: SkinParser.defaultPrefs()
@@ -306,20 +307,6 @@ Item {
     monitorDrafts = next
   }
 
-  function _setPasteUndo(screenName, snap) {
-    var key = normalizeTarget(screenName)
-    var next = {}
-    for (var k in pasteUndoSnapshots) next[k] = pasteUndoSnapshots[k]
-    if (snap) next[key] = snap
-    else delete next[key]
-    pasteUndoSnapshots = next
-  }
-
-  function canUndoPasteFor(screenName) {
-    var key = normalizeTarget(screenName)
-    return !!(pasteUndoSnapshots && pasteUndoSnapshots[key])
-  }
-
   function _draftBaseHashFor(screenName) {
     var name = normalizeTarget(screenName)
     if (!name) return SkinParser.sanitizeMd5(draftBaseHash)
@@ -498,17 +485,9 @@ Item {
     previewScreen = ""
   }
 
-  function clearPasteUndo(screenName) {
-    if (screenName === undefined) {
-      if (Object.keys(pasteUndoSnapshots || {}).length > 0) pasteUndoSnapshots = ({})
-      return
-    }
-    _setPasteUndo(screenName, null)
-  }
-
   function setStandard(enabled) {
     clearPreview()
-    clearPasteUndo()
+    _remember()
     _bumpToken("")
     standard = !!enabled
     revision++
@@ -527,7 +506,7 @@ Item {
     var found = findSkinById(id)
     if (!found) return false
     clearPreview()
-    clearPasteUndo("")
+    _remember()
     _bumpToken("")
     standard = false
     activeSkinId = found.id
@@ -552,7 +531,7 @@ Item {
     if (!id) delete next[name]
     else next[name] = id === "theme" ? "theme" : String(id)
     clearPreview()
-    clearPasteUndo(name)
+    _remember()
     _bumpToken(name)
     _setMonitorDraft(name, null)
     _setDraftBaseHash(name, "")
@@ -569,13 +548,11 @@ Item {
     var hasDrafts = monitorDrafts && Object.keys(monitorDrafts).length > 0
     if (!hasMonitors && !hasDrafts) return
     clearPreview()
+    _remember()
     var keys = {}
     for (var m in monitorSkins) keys[m] = true
     for (var d in monitorDrafts) keys[d] = true
-    for (var k in keys) {
-      clearPasteUndo(k)
-      _bumpToken(k)
-    }
+    for (var k in keys) _bumpToken(k)
     monitorSkins = ({})
     monitorDrafts = ({})
     monitorDraftBaseHashes = ({})
@@ -585,7 +562,7 @@ Item {
 
   function setFollowTheme(enabled) {
     clearPreview()
-    clearPasteUndo("")
+    _remember()
     _bumpToken("")
     followTheme = !!enabled
     if (followTheme && themeSkin) standard = false
@@ -642,14 +619,107 @@ Item {
     runCommand(["omarchy-notification-send", "-g", "󰍜", "Barcraft", strings.t("notify.missingButton")])
   }
 
+  // ---- Undo ----------------------------------------------------------------
+
+  // Everything a change to a skin can touch, as SkinHistory.js describes it.
+  function _look() {
+    var targets = { "": { id: activeSkinId, draft: hasCustomDraft ? customSkin : null } }
+    for (var m in monitorSkins) targets[m] = { id: monitorSkins[m], draft: monitorDraftFor(m) }
+    for (var d in monitorDrafts) if (!targets[d]) targets[d] = { id: "", draft: monitorDrafts[d] }
+    for (var name in targets) {
+      var target = targets[name]
+      var worn = !target.draft && !(name === "" && usingThemeSkin)
+      target.base = _draftBaseHashFor(name)
+      target.saved = worn && isUserSkin(target.id) ? findSkinById(target.id) : null
+    }
+    return { standard: standard, followTheme: followTheme, targets: targets }
+  }
+
+  // Called before every change to a skin. All that one click or key changes is
+  // one step, and so is a setting changed again within a second, as a slider
+  // does.
+  function _remember(edit) {
+    if (_stepOpen) return
+    _stepOpen = true
+    Qt.callLater(engine._closeStep)
+    var now = Date.now()
+    var goesOn = !!edit && edit === _lastEdit && now - _lastEditAt < 1000
+    _lastEdit = edit || ""
+    _lastEditAt = now
+    if (goesOn) return
+    _undoLooks = SkinHistory.push(_undoLooks, _look())
+    _redoLooks = []
+  }
+
+  function _closeStep() { _stepOpen = false }
+
+  function canUndo() { return SkinHistory.previous(_undoLooks, _look()) !== null }
+  function canRedo() { return SkinHistory.previous(_redoLooks, _look()) !== null }
+  function undo() { return _stepTo(true) }
+  function redo() { return _stepTo(false) }
+
+  function _stepTo(back) {
+    var now = _look()
+    var found = SkinHistory.previous(back ? _undoLooks : _redoLooks, now)
+    if (!found) return false
+    if (back) {
+      _undoLooks = found.rest
+      _redoLooks = SkinHistory.push(_redoLooks, now)
+    } else {
+      _redoLooks = found.rest
+      _undoLooks = SkinHistory.push(_undoLooks, now)
+    }
+    _wear(found.look)
+    var display = SkinHistory.changedDisplay(now, found.look)
+    notice("status.undone", (display ? display + " · " : "") + currentName(display), false)
+    return true
+  }
+
+  function _wear(look) {
+    clearPreview()
+    // A save or paste still under way finds its target changed.
+    _tokenEpoch++
+    _lastEdit = ""
+    var skins = {}
+    var drafts = {}
+    var bases = {}
+    for (var name in look.targets) {
+      var target = look.targets[name]
+      // A saved skin that is gone by now comes back as unsaved edits.
+      var gone = !!target.saved && !isUserSkin(target.id)
+      var draft = gone ? SkinParser.normalizeSkin(target.saved, target.id, "custom") : target.draft
+      if (name === "") {
+        activeSkinId = target.id
+        if (draft) customSkin = draft
+        hasCustomDraft = !!draft
+        continue
+      }
+      if (target.id && !gone) skins[name] = target.id
+      if (draft) drafts[name] = draft
+      if (draft && target.base) bases[name] = target.base
+    }
+    draftBaseHash = hasCustomDraft ? look.targets[""].base : ""
+    monitorSkins = skins
+    monitorDrafts = drafts
+    monitorDraftBaseHashes = bases
+    followTheme = look.followTheme
+    standard = look.standard
+    revision++
+    persistState()
+  }
+
+  // For a saved skin whose file changed: `change` gets each look's target on
+  // it and returns what it is now.
+  function _updateLooks(id, change) {
+    _undoLooks = SkinHistory.updateSkin(_undoLooks, id, change)
+    _redoLooks = SkinHistory.updateSkin(_redoLooks, id, change)
+  }
+
   // ---- Editing -------------------------------------------------------------
 
   function updateField(key, value, screenName) {
     var target = normalizeTarget(screenName)
     clearPreview()
-    standard = false
-    var startingDraft = !hasDraftFor(target)
-    if (startingDraft) _setDraftBaseHash(target, _captureDraftBaseHash(target))
     var base = committedSkinFor(target)
     var next = key === "art" ? SkinParser.withArtwork(base, value) : SkinParser.copySkin(base)
     if (key !== "art") next[key] = value
@@ -665,12 +735,20 @@ Item {
       }
     }
     var normalized = SkinParser.normalizeSkin(next, next.id, "custom")
-    _bumpToken(target)
-    if (target) {
-      _setMonitorDraft(target, normalized)
-    } else {
-      customSkin = normalized
-      hasCustomDraft = true
+    // Letting go of a slider where it was, say, is no edit.
+    var changed = JSON.stringify(normalized) !== JSON.stringify(SkinParser.normalizeSkin(base, base.id, "custom"))
+    if (!changed && !standard) return
+    _remember(target + ":" + key)
+    standard = false
+    if (changed) {
+      if (!hasDraftFor(target)) _setDraftBaseHash(target, _captureDraftBaseHash(target))
+      _bumpToken(target)
+      if (target) {
+        _setMonitorDraft(target, normalized)
+      } else {
+        customSkin = normalized
+        hasCustomDraft = true
+      }
     }
     revision++
     persistDebounce.restart()
@@ -845,7 +923,7 @@ Item {
   function resetTarget(screenName) {
     var target = normalizeTarget(screenName)
     clearPreview()
-    clearPasteUndo(target)
+    _remember()
     _bumpToken(target)
     if (target) {
       _setMonitorDraft(target, null)
@@ -855,18 +933,13 @@ Item {
       return
     }
     // Reset discards the Main draft and nothing else: Omarchy standard stays
-    // as it is (resetToPreset is the one that also switches it off).
+    // as it is.
     hasCustomDraft = false
     _setDraftBaseHash("", "")
     var found = findSkinById(activeSkinId)
     customSkin = SkinParser.normalizeSkin(found || SkinParser.defaultSkin(), activeSkinId, "builtin")
     revision++
     persistState()
-  }
-
-  function resetToPreset() {
-    standard = false
-    resetTarget("")
   }
 
   // ---- Saved skins ---------------------------------------------------------
@@ -994,8 +1067,19 @@ Item {
         }
         return
       }
+      // Another display that wears this skin changes with it.
+      var worn = engine._look().targets
+      for (var other in worn) {
+        if (other !== targetScreen && worn[other].id === slug && worn[other].saved) engine._remember()
+      }
       engine.replaceUserSkin(slug, toSave)
       engine._rememberSavedSlug(slug)
+      // Undo still goes back to what this file held before.
+      var writtenHash = SkinParser.sanitizeMd5(store.hashForPath(dest))
+      engine._updateLooks(slug, function(t) {
+        var draft = t.draft || (t.saved ? SkinParser.normalizeSkin(t.saved, slug, "custom") : null)
+        return { id: slug, draft: draft, base: t.draft && !t.base ? "" : writtenHash, saved: null }
+      })
       // Only clear the target's draft and bind the new skin if the user hasn't
       // edited or switched that target while the write was in flight.
       if (engine._tokenFor(targetScreen) !== capturedToken) {
@@ -1008,7 +1092,7 @@ Item {
         return
       }
       engine.clearPreview()
-      engine.clearPasteUndo(targetScreen)
+      if (engine.standard) engine._remember()
       engine.standard = false
       engine._setDraftBaseHash(targetScreen, "")
       if (targetScreen) {
@@ -1080,6 +1164,9 @@ Item {
         var had = engine._draftBaseHashFor(screen)
         if (had) engine._setDraftBaseHash(screen, had === oldHash ? newHash : "")
       }
+      engine._updateLooks(id, function(t) {
+        return { id: slug, draft: t.draft, base: t.base === oldHash ? newHash : "", saved: t.saved ? renamed : null }
+      })
       if (engine.activeSkinId === id && engine.hasCustomDraft) carryBase("")
       for (var ds in engine.monitorSkins) {
         if (engine.monitorSkins[ds] === id && engine.hasDraftFor(ds)) carryBase(ds)
@@ -1170,8 +1257,12 @@ Item {
       engine._forgetSavedSlug(id)
       var mons = {}
       for (var screen in engine.monitorSkins) {
-        if (engine.monitorSkins[screen] !== id) mons[screen] = engine.monitorSkins[screen]
-        else engine._setDraftBaseHash(screen, "")
+        if (engine.monitorSkins[screen] !== id) {
+          mons[screen] = engine.monitorSkins[screen]
+          continue
+        }
+        if (!engine.monitorDraftFor(screen)) engine._setMonitorDraft(screen, SkinParser.normalizeSkin(victim, id, "custom"))
+        engine._setDraftBaseHash(screen, "")
       }
       engine.monitorSkins = mons
       engine.revision++
@@ -1250,42 +1341,17 @@ Item {
       return false
     }
     var skin = res.skin
-    var prevBaseHash = _draftBaseHashFor(target)
+    clearPreview()
+    _remember()
+    _bumpToken(target)
+    standard = false
     if (target) {
-      var prevDraft = monitorDraftFor(target)
-      var wasStandard = standard
-      clearPreview()
-      _bumpToken(target)
-      standard = false
-      _setPasteUndo(target, {
-        screen: target,
-        monitorSkinId: monitorSkins && monitorSkins[target] ? monitorSkins[target] : "",
-        hadDraft: prevDraft !== null,
-        draftSkin: prevDraft ? SkinParser.normalizeSkin(prevDraft, prevDraft.id, prevDraft.source) : null,
-        draftBaseHash: prevDraft !== null ? prevBaseHash : "",
-        changedStandard: wasStandard,
-        standardRevAfter: _standardRev
-      })
       _setMonitorDraft(target, skin)
-      _setDraftBaseHash(target, "")
     } else {
-      var prevSkin = committedSkin
-      _setPasteUndo("", {
-        screen: "",
-        activeSkinId: activeSkinId,
-        followTheme: followTheme,
-        standard: standard,
-        hasCustomDraft: hasCustomDraft,
-        draftBaseHash: hasCustomDraft ? prevBaseHash : "",
-        customSkin: prevSkin ? SkinParser.normalizeSkin(prevSkin, prevSkin.id, prevSkin.source) : null
-      })
-      clearPreview()
-      _bumpToken("")
-      standard = false
       customSkin = skin
       hasCustomDraft = true
-      _setDraftBaseHash("", "")
     }
+    _setDraftBaseHash(target, "")
     revision++
     persistState()
     if (res.newerFormat) {
@@ -1299,44 +1365,6 @@ Item {
     } else {
       notice("status.imported", skin.name, false)
     }
-    return true
-  }
-
-  function undoPaste(screenName) {
-    var target = normalizeTarget(screenName)
-    var snap = pasteUndoSnapshots ? pasteUndoSnapshots[target] : null
-    if (!snap) return false
-    _setPasteUndo(target, null)
-    clearPreview()
-    _bumpToken(target)
-    if (target) {
-      if (snap.changedStandard && _standardRev === snap.standardRevAfter) standard = true
-      var mons = {}
-      for (var k in monitorSkins) mons[k] = monitorSkins[k]
-      if (snap.monitorSkinId) mons[target] = snap.monitorSkinId
-      else delete mons[target]
-      monitorSkins = mons
-      _setMonitorDraft(target, snap.hadDraft && snap.draftSkin
-        ? SkinParser.normalizeSkin(snap.draftSkin, snap.draftSkin.id, "custom")
-        : null)
-      _setDraftBaseHash(target, snap.hadDraft ? (snap.draftBaseHash || "") : "")
-      revision++
-      persistState()
-      notice("status.pasteUndone", currentName(target), false)
-      return true
-    }
-    activeSkinId = snap.activeSkinId
-    followTheme = snap.followTheme
-    standard = snap.standard
-    var missingSaved = !snap.hasCustomDraft && !snap.standard && !(snap.followTheme && themeSkin) && !findSkinById(snap.activeSkinId)
-    hasCustomDraft = snap.hasCustomDraft || (missingSaved && !!snap.customSkin)
-    _setDraftBaseHash("", snap.hasCustomDraft ? (snap.draftBaseHash || "") : "")
-    if (snap.customSkin) {
-      customSkin = SkinParser.normalizeSkin(snap.customSkin, snap.customSkin.id, hasCustomDraft ? "custom" : snap.customSkin.source)
-    }
-    revision++
-    persistState()
-    notice("status.pasteUndone", currentName(""), false)
     return true
   }
 
@@ -1459,7 +1487,9 @@ Item {
 
   function applyState(st) {
     _tokenEpoch++
-    clearPasteUndo()
+    _undoLooks = []
+    _redoLooks = []
+    _lastEdit = ""
     activeSkinId = st.activeSkinId
     followTheme = st.followTheme
     standard = !!st.standard

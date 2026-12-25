@@ -88,7 +88,8 @@ Hover over a skin or move with the arrow keys or `hjkl` to preview it on your ba
 
 1. Pick a preset and change a setting. Name the draft at the bottom of Studio and press **Save**.
 2. Find it at the top of **Skins → Full skin → Your skins**. Each saved skin is a TOML file in `~/.config/omarchy/bar/skins/`.
-3. Use **Copy** to [share your skin](https://github.com/thepixelgardener-create/barcraft/issues/4). Use **Paste** to try someone else’s design and **Undo paste** to go back.
+3. Use **Copy** to [share your skin](https://github.com/thepixelgardener-create/barcraft/issues/4). Use **Paste** to try someone else’s design.
+4. Press `Ctrl+Z` to take back a change, `Ctrl+Shift+Z` to bring it back. [More about undo](docs/reference.md#undo).
 
 For a separate look on another display, select that monitor in Studio before applying a skin. Choose **Use main skin** to clear its override.
 

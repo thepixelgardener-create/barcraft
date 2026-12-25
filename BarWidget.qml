@@ -188,7 +188,7 @@ BarWidget {
       onCloseRequested: root.close()
       onDeleteRequested: studio.navDelete()
       onTabRequested: function(direction) { root.switchPanel(direction) }
-      onTextKey: function(text, modifiers) { studio.navText(text) }
+      onTextKey: function(text, modifiers) { studio.navText(text, modifiers) }
 
       StudioContent {
         id: studio
