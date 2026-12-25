@@ -113,8 +113,8 @@ Some programs empty a file before they write it. If Omarchy reads `shell.json` a
 
 Barcraft watches `shell.json` for four seconds after its bar goes away. If the defaults turn up, it writes back what the program saved or, if the program doesn't finish within three seconds, the settings from before. `journalctl -t barcraft` shows when that happened.
 
-- `omarchy bar defaults`, `omarchy refresh shell`, switching bars and deleting the file all do what they say.
-- A `shell.json` of more than 32,000 characters is left as it is.
+- `omarchy bar defaults`, `omarchy refresh shell`, switching bars, deleting the file and pointing its link elsewhere all do what they say.
+- If the program never finishes and `shell.json` had more than 32,000 characters, the defaults stay.
 
 ---
 

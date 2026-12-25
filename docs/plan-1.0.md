@@ -215,10 +215,12 @@ Written 2026-12-25.
 
 **Do**
 - The script that cleans up after Barcraft's bar also watches `shell.json`. When the defaults replace it, the script puts back what the program saved, or the settings from before if the program never finishes.
-- What somebody wanted stays: another bar, a reset, a deleted file, an uninstall. The defaults only count as an accident in a new file that differs from Omarchy's in nothing but what a widget keeps in its own entry.
+- What somebody wanted stays: another bar, a reset, a deleted file, a link that points elsewhere, an uninstall. The defaults only count as an accident in a new file at the same place, with nothing added but the world clock's cities. No other widget of Omarchy's saves anything unasked.
+- Astra found four cases that the first version got wrong: a link pointed elsewhere, a newer save, a deletion, and a save that names another bar. All are fixed, each with a test.
 
 **Tests**
-- In the real shell, 210 saves on both channels, quick ones and slow ones: nothing lost, and the file put back 57 times. Before, 6 of 15 slow ones lost everything.
+- In the real shell, 80 saves on both channels, quick ones and slow ones: nothing lost, and the file put back 41 times. The first version did the same over 290 saves. Before, 6 of 15 slow ones lost everything.
+- The script has its first look 30 ms after the file was emptied, and Omarchy's defaults replace it after 300 ms. With three times as much to do as the processor can take, it is 60 and 600.
 - `tests/leave.test.js` covers each way the bar can go, and `tests/real-shell.sh` a slow save and a reset.
 
 ### 18. Release
