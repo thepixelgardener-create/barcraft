@@ -4,9 +4,9 @@ import "kit/Theme"
 import "kit/Theme" as Kit
 import "kit/Ui" as O
 
-// A skin as a picture of its bar, on the kit's cursor surface. Below that bar
-// its name shows while the pointer or the keyboard cursor is on the tile,
-// which also previews the skin live on the bar. The description is a tooltip.
+// A skin as a picture of its bar, on the kit's cursor surface. While the pointer
+// or the keyboard cursor is on the tile, the bar makes room for its name below,
+// and the skin shows live on the real bar. The description is a tooltip.
 Item {
   id: card
 
@@ -86,7 +86,8 @@ Item {
     anchors.right: parent.right
     anchors.top: parent.top
     anchors.margins: Style.space(3)
-    height: Style.space(20) + label.height
+    height: Style.space(16) + label.height
+    room: card.named ? height - label.height : height
     skin: card.skinData
     standard: card.standardTile
     barTransparent: !!(card.studio && card.studio.engine) && card.studio.engine.ownBackground === "none"
@@ -94,7 +95,6 @@ Item {
     paletteMap: card.studio ? card.studio.palette : ({})
   }
 
-  // The desktop below the bar, where the name shows.
   Rectangle {
     id: label
     readonly property real corner: Math.max(0, Style.cornerRadius - 2)
@@ -103,6 +103,8 @@ Item {
     anchors.bottom: picture.bottom
     height: Math.ceil(Style.font.caption * 1.4)
     visible: card.named
+    opacity: visible ? 1 : 0
+    Behavior on opacity { NumberAnimation { duration: Style.duration(140) } }
     color: Kit.Color.popups.background
     bottomLeftRadius: corner
     bottomRightRadius: corner

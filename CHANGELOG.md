@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- The gallery in Studio is all pictures. A tile shows the name of its skin when you point at it or reach it by keyboard, and the chosen skin has a frame in the accent color.
+- The gallery in Studio is all pictures, evenly spaced. A tile shows the name of its skin when you point at it or reach it by keyboard, and the chosen skin has a frame in the accent color.
 - Omarchy looks the way it did before when you switch to another bar or uninstall Barcraft. The background from before a blurred skin comes back, and Barcraft's icon sizes, menu entries and update hook go. They return when Barcraft does. Saved skins and settings stay. Uninstalling is now a single command, `omarchy plugin remove thepixelgardener.barcraft`.
 - The theme guide recommends `shell.bar-skin.toml` only. It used to offer a `[bar-skin]` section in `shell.toml` first, but Omarchy stops generating shell colors for a theme that brings its own `shell.toml`. Themes that already ship a full one can keep the section there.
 - Retro 82 has a design of its own, a navy cassette with its tape running between two reels, in the colors of Omarchy's theme of that name. It used to be a plain charcoal strip.

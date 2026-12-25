@@ -227,7 +227,7 @@ BarWidget {
     gap: Math.max(Math.min(Style.gapsOut, Style.space(4)), root.hangsAt - panel.barThickness)
     centerOnBar: false
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(450))
+    contentWidth: panel.fittedContentWidth(Style.space(474))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     content: PanelKeyCatcher {

@@ -15,7 +15,8 @@ Item {
   property bool standard: false
   property bool barTransparent: false
   property bool barGlassy: false
-  property bool highlighted: false
+  // A floating bar sits in the middle of this much desktop, from the top.
+  property real room: height
 
   readonly property real k: 0.42
 
@@ -30,7 +31,6 @@ Item {
   // From the resolved pixels, so "auto" draws with this desktop's own
   // Hyprland rounding and gaps.
   readonly property real barH: Math.max(9, Math.round(tl.barSizePx * k))
-  readonly property real topGap: tl.mode === "edge" ? 0 : Math.max(2, Math.round(tl.edgePx * k) + 2)
   readonly property real sideRoom: tl.mode === "edge" ? 0 : Math.max(3, Math.round(tl.sidePx * k) + 3)
   readonly property real sideGap: sideRoom + Math.round((width - sideRoom * 2) * (100 - tl.widthPercent) / 200)
   readonly property real barRadius: Math.min(barH / 2, tl.radiusPx * k)
@@ -176,7 +176,8 @@ Item {
   Item {
     id: barArea
     x: thumb.sideGap
-    y: tl.autoHide ? Math.max(4, thumb.topGap + 1) : thumb.topGap
+    y: Math.max(tl.autoHide ? 4 : 0, tl.mode === "edge" ? 0 : Math.round((thumb.room - height) / 2))
+    Behavior on y { NumberAnimation { duration: Style.duration(140); easing.type: Easing.OutCubic } }
     width: thumb.width - thumb.sideGap * 2
     height: thumb.barH
     opacity: tl.autoHide ? 0.56 : 1.0

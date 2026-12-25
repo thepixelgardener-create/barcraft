@@ -775,8 +775,12 @@ Column {
     // SKINS
     // ========================================================================
     Column {
-      // The tiles leave room for the scrollbar, which lies over the right edge.
-      width: parent.width - (body.overflowing ? body.thickness + Style.spacing.xs : 0)
+      id: gallery
+      // Tiles, headings and hints line up with the words and controls of the
+      // rows. That leaves the scrollbar its room at the right edge, too.
+      readonly property real inset: Style.spacing.rowPaddingX
+      readonly property real contentWidth: width - inset * 2
+      width: parent.width
       spacing: Style.spacing.md
       visible: root.activeTab === "presets" && !!root.engine
 
@@ -794,8 +798,9 @@ Column {
 
       Column {
         visible: root.artworkOnly
-        width: parent.width
-        spacing: Style.spacing.sm
+        x: gallery.inset
+        width: gallery.contentWidth
+        spacing: Style.spacing.md
         StudioStandardHint { studio: root }
         HintText {
           width: parent.width
@@ -814,8 +819,9 @@ Column {
 
       // Stock and theme are actions with special selection semantics.
       Row {
-        width: parent.width
-        spacing: Style.spacing.sm
+        x: gallery.inset
+        width: gallery.contentWidth
+        spacing: Style.spacing.md
         readonly property bool showStandard: root.screenTarget === ""
         readonly property bool showTheme: !!root.engine && root.engine.themeSkin !== null
         visible: !root.artworkOnly && (showStandard || showTheme)
@@ -848,7 +854,8 @@ Column {
       Item {
         id: themeErrorHint
         visible: !root.artworkOnly && root.screenTarget === "" && root.themeSkinErrors.length > 0
-        width: parent.width
+        x: gallery.inset
+        width: gallery.contentWidth
         implicitHeight: themeErrorText.implicitHeight
         height: implicitHeight
 
@@ -1138,6 +1145,7 @@ Column {
   Flow {
     id: keysHint
     width: parent.width
+    topPadding: Style.spacing.md
     visible: root.keyboardMode && root.statusMessage === ""
     spacing: Style.spacing.md
 
@@ -1184,10 +1192,12 @@ Column {
     // Shown in place of the skins while there are none.
     property string emptyText: ""
     // Four to a row.
-    readonly property real cardWidth: Math.floor((width - Style.spacing.sm * 3) / 4)
+    readonly property real cardWidth: Math.floor((width - Style.spacing.md * 3) / 4)
 
-    width: parent.width
-    spacing: Style.spacing.sm
+    x: gallery.inset
+    width: gallery.contentWidth
+    topPadding: Style.spacing.md
+    spacing: Style.spacing.md
     visible: skins.length > 0 || emptyText !== ""
 
     O.PanelSectionHeader {
@@ -1204,8 +1214,8 @@ Column {
       visible: group.skins.length > 0
       width: parent.width
       columns: 4
-      columnSpacing: Style.spacing.sm
-      rowSpacing: Style.spacing.sm
+      columnSpacing: Style.spacing.md
+      rowSpacing: Style.spacing.md
 
       Repeater {
         model: group.skins

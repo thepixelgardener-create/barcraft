@@ -196,7 +196,7 @@ Written 2026-12-25.
 **Do**
 - Essentials: Tiles, Keycaps, Vivid and Dusk. They take all their colors from the theme.
 - Signatures: Nord, Everforest, Catppuccin and Rose Pine, each with artwork of its own.
-- A tile is a picture. The name shows under its bar while the pointer or the keyboard cursor is on it.
+- A tile is a picture. Its bar sits in the middle, and moves up for the name while the pointer or the keyboard cursor is on it.
 - The README's pictures show all of it. The showcase is now made of photographs of real bars.
 
 **What it turned up, all fixed**
