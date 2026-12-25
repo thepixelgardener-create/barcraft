@@ -48,12 +48,13 @@ omarchy-shell barcraft doctor
 
 Choose **Omarchy** in Studio for the stock look while keeping Barcraft active. To switch back to the built-in bar, run `omarchy bar use omarchy.bar`.
 
-To uninstall, first turn off **Check after Omarchy updates** in Studio if you enabled it. Then run
+To uninstall, run
 
 ```bash
-omarchy bar use omarchy.bar
 omarchy plugin remove thepixelgardener.barcraft
 ```
+
+Either way Omarchy looks the way it did before. Barcraft takes back its blur, icon sizes, menu entries and update hook, and keeps your skins and settings in case you return.
 
 </details>
 
@@ -111,7 +112,7 @@ Tested on Omarchy 4.6 (`4.6.0.r8743` and `4.6.0.r9000`), Quickshell 0.3.2, Qt 6.
 
 - **Widgets and layout** — Barcraft uses Omarchy’s `bar.layout` in `shell.json`. Built-in widgets, the tray drawer and external layout editors work across all four screen edges.
 - **Third-party widgets** — Standalone, IPC, command and popup widgets work on replacement bars. Widgets that need their plugin’s background service through `bar.shell` require the stock `omarchy.bar`.
-- **Shared settings** — Icon scale and the optional menu integration use guarded edits to `shell.toml` and `omarchy-menu.jsonc`. If the filesystem lacks atomic exchange, Barcraft leaves those files alone. [See every file Barcraft writes](docs/reference.md#what-barcraft-writes).
+- **Shared settings** — Icon scale and the optional menu integration use guarded edits to `shell.toml` and `omarchy-menu.jsonc`. If the filesystem lacks atomic exchange, Barcraft leaves those files alone. Its lines go again when you switch bars or uninstall. [See every file Barcraft writes](docs/reference.md#what-barcraft-writes).
 
 <details>
 <summary><strong>Develop from a local checkout</strong></summary>

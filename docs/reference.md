@@ -69,6 +69,14 @@ omarchy-shell barcraft doctor                          # health report
 - **Opt-in only** (toggled off by default in Studio → Behavior → Omarchy): a fenced `// barcraft:begin` … `// barcraft:end` block in `~/.config/omarchy/extensions/omarchy-menu.jsonc`, and `~/.config/omarchy/hooks/post-update.d/barcraft-sync`. Turning a toggle off removes its managed entries. Barcraft leaves conflicting sections and modified hooks in place.
 - Glass blur invokes `omarchy-bar background glassy|opaque|none`, the same switch as Omarchy's menu.
 
+### When another bar takes over
+
+Switching bars and `omarchy plugin remove` both put Omarchy's own look back. Barcraft restores the background from before its blur and removes its icon sizes, menu entries and update hook. Everything comes back when Barcraft does.
+
+- It only removes what it wrote. A background you changed since, a hook you edited and every other line in those files stay.
+- `bar.barcraft`, the Studio button's place in `bar.layout` and your saved skins stay too. Only Barcraft reads them.
+- The shell has to be running. If you remove Barcraft while it is stopped, the changes above stay until you undo them.
+
 ---
 
 ## Development
@@ -78,6 +86,7 @@ node tests/security.test.js                            # plain text, shared tool
 node tests/barmodel.test.js                            # fullscreen input model and first-run Studio button placement
 node tests/skinparser.test.js                          # parser, diagnostics, TOML, shell.json state, menu block, icon tokens, blur sync
 node tests/skinstore.test.js                           # atomic file I/O, race-safe writes and removals, guarded deletes, rename rollback, slow-save guards
+node tests/leave.test.js                               # what goes back to Omarchy when another bar takes over
 ./scripts/qmllint.sh                                   # Qt 6 qmllint gate matching Omarchy's shell/.qmllint.ini
 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software /usr/lib/qt6/bin/qmltestrunner -input tests
 omarchy plugin validate .
@@ -96,7 +105,7 @@ scripts/sync-upstream.sh                               # 3-way merge Omarchy's b
 | File | Role |
 | --- | --- |
 | [`SkinParser.js`](../SkinParser.js) | TOML subset, diagnostics, validation, built-in skins, theme palette parsing, `shell.json` state |
-| [`OmarchyFiles.js`](../OmarchyFiles.js) | Verified file I/O & scanner scripts, `shell.toml` icon tokens, `omarchy-menu.jsonc` block, hook digests, semver |
+| [`OmarchyFiles.js`](../OmarchyFiles.js) | Verified file I/O & scanner scripts, `shell.toml` icon tokens, `omarchy-menu.jsonc` block, hook digests, clean-up when another bar takes over, semver |
 | [`BarcraftLayout.js`](../BarcraftLayout.js) | First-run Studio button placement & `restoreButton` layout helpers (keeps `BarModel.js` zero-diff from upstream) |
 | [`SkinStore.qml`](../SkinStore.qml) | Verified atomic file I/O, saved-skin scanning, and `setpriv --pdeathsig` `inotifywait` directory watching |
 | [`SkinEngine.qml`](../SkinEngine.qml), [`BarcraftIntegrations.qml`](../BarcraftIntegrations.qml) | State, per-monitor drafts & saving, live previews, Clear-Bar-safe blur sync, clipboard, doctor, menu/hook/icon/update integrations |

@@ -754,6 +754,61 @@ function menuEdit(text, entries) {
 }
 
 // ---------------------------------------------------------------------------
+// Putting Omarchy's look back when another bar takes over
+
+// Barcraft's changes to Omarchy last as long as Barcraft is the bar: its blur,
+// icon sizes, menu entries and update hook go when it does, and come back with
+// it (SkinEngine's settleTimer). Runs detached, because by then the bar is gone,
+// and so is the plugin folder when Barcraft is being removed. Changes nothing
+// until shell.json names another bar, which it never does when the shell only
+// restarts or reloads its config.
+// $1 shell.json, $2 Barcraft's id, $3 the background from before its blur, or
+// empty, $4 WRITE_FILE_SCRIPT, $5 REMOVE_IF_UNCHANGED_SCRIPT. Then for each file
+// with lines of Barcraft's: its path, its MD5, and the MD5 and text without
+// them, both empty when nothing else is left and the file goes.
+var LEAVE_SCRIPT =
+  "config=$1; id=$2; before=$3; write=$4; remove=$5; shift 5; " +
+  "active() { jq -r '.bar.id // \"\" | if . == \"\" then \"omarchy.bar\" else . end' \"$config\" 2>/dev/null; }; " +
+  "tries=0; " +
+  "while bar=$(active); [ -z \"$bar\" ] || [ \"$bar\" = \"$id\" ]; do " +
+  "  tries=$((tries + 1)); [ \"$tries\" -lt 20 ] || exit 0; " +
+  "  sleep 0.2; " +
+  "done; " +
+  // A background that is no longer glassy was changed since, by the user.
+  "if [ -n \"$before\" ] && [ \"$(jq -r '.bar.background' \"$config\" 2>/dev/null)\" = glassy ]; then " +
+  "  omarchy-bar background \"$before\" >/dev/null 2>&1 && " +
+  // Forgotten once used, so it can't undo a Glassy the user picks later.
+  "  bash -c '. omarchy-shell-config && commit \"del(.bar.barcraft.preBlurBackground)\"' >/dev/null 2>&1; " +
+  "fi; " +
+  "while [ $# -ge 4 ]; do " +
+  "  if [ -n \"$3\" ]; then printf '%s' \"$4\" | sh -c \"$write\" sh \"$1\" \"$3\" 0 0 '' \"$2\" ''; " +
+  "  else sh -c \"$remove\" sh \"$1\" \"$2\"; fi; " +
+  "  shift 4; " +
+  "done"
+
+// Linux takes at most 128 KiB per argument, and UTF-8 up to 4 bytes per
+// character. A longer file keeps Barcraft's lines.
+var MAX_LEAVE_TEXT = 32000
+
+// The command for LEAVE_SCRIPT, or null when Barcraft has nothing to put back.
+// `files` holds the text of shell.toml (icons), omarchy-menu.jsonc (menu) and
+// the update hook (hook), each as { path, text }.
+function leaveCommand(configPath, id, preBlurBackground, files, md5, legacyHooks) {
+  var edits = []
+  function leave(file, next) {
+    if (next === null || next === file.text || next.length > MAX_LEAVE_TEXT) return
+    var emptied = /^\s*(?:\{\s*\}\s*)?$/.test(next)
+    edits.push(file.path, md5(file.text), emptied ? "" : md5(next), emptied ? "" : next)
+  }
+  if (files.icons.text.indexOf(OWNED_MARKER) >= 0) leave(files.icons, applyBarIconOverrides(files.icons.text, 1))
+  if (files.menu.text.indexOf(MENU_BEGIN) >= 0) leave(files.menu, menuEdit(files.menu.text, null))
+  if (isPristineUpdateHook(files.hook.text, md5, legacyHooks)) leave(files.hook, "")
+  var before = preBlurBackground === "none" || preBlurBackground === "opaque" ? preBlurBackground : ""
+  if (!before && edits.length === 0) return null
+  return ["sh", "-c", LEAVE_SCRIPT, "sh", configPath, id, before, WRITE_FILE_SCRIPT, REMOVE_IF_UNCHANGED_SCRIPT].concat(edits)
+}
+
+// ---------------------------------------------------------------------------
 // Strict semver parser and remote manifest version validator for explicit
 // user-initiated Barcraft update checks.
 
@@ -807,6 +862,7 @@ if (typeof module !== "undefined") {
     applyBarIconOverrides: applyBarIconOverrides,
     applyMenuBlock: applyMenuBlock,
     menuEdit: menuEdit,
+    leaveCommand: leaveCommand,
     parseSemver: parseSemver,
     compareSemver: compareSemver,
     parseRemoteManifestVersion: parseRemoteManifestVersion

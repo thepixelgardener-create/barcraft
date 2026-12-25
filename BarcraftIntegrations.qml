@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import "OmarchyFiles.js" as OmarchyFiles
 
@@ -7,6 +8,7 @@ import "OmarchyFiles.js" as OmarchyFiles
 // - Opt-in post-update drift hook in ~/.config/omarchy/hooks/post-update.d/barcraft-sync
 // - [bar] icon token overrides in ~/.config/omarchy/shell.toml
 // - Explicit on-demand GitHub manifest update check + external links
+// - Taking all of that back out when another bar takes over
 Item {
   id: integrations
 
@@ -22,6 +24,7 @@ Item {
   property bool settled: false
   property string pluginDir: ""
   property string pluginVersion: ""
+  property string userShellJsonPath: ""
   property string userShellTomlPath: ""
   property string menuExtensionPath: ""
   property string updateHookPath: ""
@@ -167,6 +170,32 @@ Item {
       integrations.notice("status.hookConflict", "post-update.d/barcraft-sync", true)
       finish()
     })
+  }
+
+  // The bar is going away. Which files hold lines of Barcraft's is read from
+  // the files themselves, so one written before the last shell start counts too.
+  Component.onDestruction: {
+    if (!isPrimary) return
+    var command = OmarchyFiles.leaveCommand(userShellJsonPath, "thepixelgardener.barcraft", engine.preBlurBackground, {
+      icons: _readNow(userShellTomlPath),
+      menu: _readNow(menuExtensionPath),
+      hook: _readNow(updateHookPath)
+    }, Qt.md5, legacyUpdateHookScripts())
+    if (command) Quickshell.execDetached(command)
+  }
+
+  function _readNow(path) {
+    leavingFile.path = path
+    leavingFile.reload()
+    return { path: path, text: String(leavingFile.text() || "") }
+  }
+
+  FileView {
+    id: leavingFile
+    preload: false
+    blockAllReads: true
+    watchChanges: false
+    printErrors: false
   }
 
   onCommittedIconScaleChanged: if (isPrimary && settled) iconScaleDebounce.restart()

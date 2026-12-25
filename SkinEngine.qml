@@ -1757,6 +1757,7 @@ Item {
     settled: engine.settled
     pluginDir: engine.pluginDir
     pluginVersion: engine.pluginVersion
+    userShellJsonPath: engine.userShellJsonPath
     userShellTomlPath: engine.userShellTomlPath
     menuExtensionPath: engine.menuExtensionPath
     updateHookPath: engine.updateHookPath
