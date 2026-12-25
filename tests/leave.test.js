@@ -1,4 +1,5 @@
-// What Barcraft puts back when another bar takes over. Runs the exact command
+// What Barcraft puts back when its bar goes: Omarchy's look for another bar, and
+// shell.json when Omarchy's defaults replaced it. Runs the exact command
 // BarcraftIntegrations.qml starts, against a temporary config folder and
 // stand-ins for the Omarchy commands it calls.
 // Run: node tests/leave.test.js
@@ -18,6 +19,26 @@ const MENU = [
   ["appearance.top-bar.barcraft", { icon: "x", label: "Barcraft" }],
   ["appearance.top-bar.barcraft.studio", { icon: "x", label: "Studio", action: "omarchy-shell shell toggle " + ID }]
 ]
+// What Omarchy ships as shell.json, and what the shell makes of it: its own
+// layout of the text, and the cities the world clock starts with.
+const DEFAULTS = {
+  version: 1,
+  idle: { screensaver: 150, lock: 300 },
+  bar: {
+    position: "top",
+    background: "none",
+    layout: { left: [{ id: "omarchy.menu" }], center: [{ id: "omarchy.clock", format: "HH:mm" }, { id: "omarchy.elsewhen" }], right: ["omarchy.tray"] }
+  },
+  dock: { pinned: ["folio"] },
+  plugins: []
+}
+const copy = value => JSON.parse(JSON.stringify(value))
+function replacement(edit) {
+  const config = copy(DEFAULTS)
+  config.bar.layout.center[1].cities = [{ label: "Zürich", id: "Europe/Zurich" }]
+  if (edit) edit(config)
+  return JSON.stringify(config, null, 2) + "\n"
+}
 
 // A config folder as Barcraft leaves it with a blurred skin, bigger icons, its
 // menu entries and the update hook, on top of the user's own lines.
@@ -32,8 +53,12 @@ function setup(t, options) {
   const edit = "jq \"$@\" \"$CONFIG\" > \"$CONFIG.new\" && mv \"$CONFIG.new\" \"$CONFIG\"\n"
   command("omarchy-bar", "echo \"omarchy-bar $*\" >> \"$LOG\"\n[ \"$1\" = background ] || exit 1\nset -- --arg to \"$2\" '.bar.background = $to'\n" + edit)
   fs.writeFileSync(path.join(bin, "omarchy-shell-config"), "commit() { echo \"commit $1\" >> \"$LOG\"; set -- \"$1\"; " + edit.trim() + "; }\n")
-  // Waiting takes no time here. ON_SLEEP_3 is what happens during the third wait.
-  command("sleep", "echo sleep >> \"$LOG\"\n[ \"$(grep -c sleep \"$LOG\")\" = 3 ] && [ -n \"$ON_SLEEP_3\" ] && cp \"$ON_SLEEP_3\" \"$CONFIG\"\nexit 0\n")
+  command("omarchy-shell", "echo \"omarchy-shell $*\" >> \"$LOG\"\n")
+  command("logger", "echo \"logger $*\" >> \"$LOG\"\n")
+  // Waiting takes no time here. steps/3 is what happens during the third wait.
+  const steps = file("steps")
+  fs.mkdirSync(steps)
+  command("sleep", "echo sleep >> \"$LOG\"\nstep=$STEPS/$(grep -c '^sleep$' \"$LOG\")\n[ ! -e \"$step\" ] || . \"$step\"\n")
 
   const userToml = o.toml === undefined ? "[launcher]\nwidth = 3\n" : o.toml
   const userMenu = o.menu === undefined ? "// mine\n{\n  \"tools\": { \"label\": \"it's 100% $HOME \\\\ ü 󰍜\" },\n}\n" : o.menu
@@ -49,22 +74,51 @@ function setup(t, options) {
   }
   for (const f of Object.values(files)) fs.writeFileSync(f.path, f.text)
   const configPath = file("shell.json")
-  fs.writeFileSync(configPath, o.rawConfig === undefined ? JSON.stringify(config, null, 2) : o.rawConfig)
+  fs.writeFileSync(configPath, o.rawConfig === undefined ? JSON.stringify(config, null, 2) + "\n" : o.rawConfig)
   const read = p => fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null
+  const omarchy = file("omarchy")
+  fs.mkdirSync(path.join(omarchy, "config", "omarchy"), { recursive: true })
+  fs.writeFileSync(path.join(omarchy, "config", "omarchy", "shell.json"), JSON.stringify(DEFAULTS))
+  const plugin = { id: ID, folder: file("plugin") }
+  fs.mkdirSync(plugin.folder)
+  fs.mkdirSync(file("run"))
+  let prepared = 0
 
   return {
-    files, configPath, userToml, userMenu,
+    files, configPath, userToml, userMenu, plugin,
+    stamp: file("run/barcraft-leaving"),
     read,
     config: () => JSON.parse(read(configPath)),
     log: () => (read(file("log")) || "").split("\n").filter(Boolean),
     calls() { return this.log().filter(line => line !== "sleep") },
-    command: before => O.leaveCommand(configPath, ID, before === undefined ? "none" : before, files, md5, []),
-    run(argv, env) {
-      const r = spawnSync(argv[0], argv.slice(1), {
+    // What happens at a wait. Another program saves shell.json the way the shell
+    // and most do, as a new file in its place, or into the file that is there.
+    at(wait, script) { fs.appendFileSync(path.join(steps, String(wait)), script + "\n") },
+    prepare(text) {
+      const name = file("prepared-" + ++prepared)
+      fs.writeFileSync(name, text)
+      return name
+    },
+    replaceAt(wait, text) { this.at(wait, "mv '" + this.prepare(text) + "' \"$CONFIG\"") },
+    saveInPlaceAt(wait, text) { this.at(wait, "cat '" + this.prepare(text) + "' > \"$CONFIG\"") },
+    // `now` is what shell.json holds when the bar goes, null for no file, and
+    // `last` what it held when it last named Barcraft.
+    command(before, now, last) {
+      const text = now === undefined ? read(configPath) : now
+      const keep = O.settingsToKeep(text, last === undefined ? "" : last, ID)
+      return O.leaveCommand({ path: configPath, keep }, plugin, before === undefined ? "none" : before, files, md5, [])
+    },
+    run(leaving) {
+      const r = spawnSync(leaving.command[0], leaving.command.slice(1), {
         encoding: "utf8",
-        env: Object.assign({}, process.env, { PATH: bin + ":" + process.env.PATH, CONFIG: configPath, LOG: file("log") }, env)
+        env: Object.assign({}, process.env, {
+          PATH: bin + ":" + process.env.PATH, CONFIG: configPath, LOG: file("log"), STEPS: steps,
+          OMARCHY_PATH: omarchy, XDG_RUNTIME_DIR: file("run")
+        }, leaving.environment)
       })
       assert.equal(r.stderr, "")
+      // It cleans up after itself, but not after one that took over.
+      assert.ok([null, "someone else\n"].includes(read(file("run/barcraft-leaving"))))
       return r.status
     },
     leftovers: () => fs.readdirSync(root).filter(name => name.startsWith(".barcraft"))
@@ -98,11 +152,10 @@ test("a shell that restarts or reloads its config with Barcraft as its bar chang
 
 test("an uninstall is waited for: shell.json names Barcraft a moment longer", t => {
   const env = setup(t, { bar: { id: ID } })
-  const later = env.configPath + ".later"
   const config = env.config()
   delete config.bar.id
-  fs.writeFileSync(later, JSON.stringify(config))
-  env.run(env.command(), { ON_SLEEP_3: later })
+  env.replaceAt(3, JSON.stringify(config))
+  env.run(env.command())
   assert.equal(env.config().bar.background, "none")
   assert.equal(env.read(env.files.icons.path), env.userToml)
   assert.equal(env.read(env.files.hook.path), null)
@@ -142,12 +195,11 @@ test("a Glassy the user picks while a clean-up waits stays", t => {
   // The bar was built anew with a blurred skin on. Then a plain skin, Glassy,
   // and another bar, all within the wait.
   const env = setup(t, { bar: { id: ID } })
-  const later = env.configPath + ".later"
   const config = env.config()
   config.bar.id = "someone.else"
   config.bar.barcraft = { skin: "floating" }
-  fs.writeFileSync(later, JSON.stringify(config))
-  env.run(env.command(), { ON_SLEEP_3: later })
+  env.replaceAt(3, JSON.stringify(config))
+  env.run(env.command())
   assert.equal(env.config().bar.background, "glassy")
   assert.deepEqual(env.calls(), [])
   assert.equal(env.read(env.files.icons.path), env.userToml)
@@ -155,10 +207,10 @@ test("a Glassy the user picks while a clean-up waits stays", t => {
 
 test("a file saved in the meantime keeps that save", t => {
   const env = setup(t)
-  const argv = env.command()
+  const leaving = env.command()
   const theirs = env.files.icons.text + "# just now\n"
   fs.writeFileSync(env.files.icons.path, theirs)
-  env.run(argv)
+  env.run(leaving)
   assert.equal(env.read(env.files.icons.path), theirs)
   assert.equal(env.read(env.files.menu.path), env.userMenu)
   assert.deepEqual(env.leftovers(), [])
@@ -177,12 +229,19 @@ test("an update hook the user edited stays", t => {
   assert.equal(env.read(env.files.hook.path), "#!/bin/bash\necho mine\n")
 })
 
-test("nothing is started when there is nothing to put back", () => {
-  const none = { path: "/x", text: "" }
-  const own = { path: "/x", text: "[bar]\nicon-size = 14\n" }
-  assert.equal(O.leaveCommand("/c", ID, "", { icons: none, menu: none, hook: none }, md5, []), null)
-  assert.equal(O.leaveCommand("/c", ID, "glassy", { icons: own, menu: { path: "/m", text: "{\n}\n" }, hook: none }, md5, []), null)
-  assert.ok(O.leaveCommand("/c", ID, "opaque", { icons: none, menu: none, hook: none }, md5, []))
+test("with nothing to put back or to keep, it is over at once", t => {
+  const env = setup(t)
+  const before = env.read(env.configPath)
+  const files = {
+    icons: { path: env.files.icons.path, text: "[bar]\nicon-size = 14\n" },
+    menu: { path: env.files.menu.path, text: "{\n}\n" },
+    hook: { path: env.files.hook.path, text: "" }
+  }
+  // But it does run: one from a moment ago may still wait, and ends then.
+  env.run(O.leaveCommand({ path: env.configPath, keep: { text: "", unfinished: false } }, env.plugin, "glassy", files, md5, []))
+  assert.deepEqual(env.log(), [])
+  assert.equal(env.read(env.configPath), before)
+  for (const f of Object.values(env.files)) assert.equal(env.read(f.path), f.text)
 })
 
 test("a file too long for a command line is left as it is", t => {
@@ -190,4 +249,241 @@ test("a file too long for a command line is left as it is", t => {
   env.run(env.command())
   assert.equal(env.read(env.files.icons.path), env.files.icons.text)
   assert.equal(env.read(env.files.menu.path), env.userMenu)
+})
+
+// ---------------------------------------------------------------------------
+// Omarchy's defaults in place of the user's settings
+
+const PUT_BACK = ["omarchy-shell shell reloadConfig", "logger -t barcraft Omarchy's defaults had replaced"]
+
+function assertPutBack(env, text, times) {
+  assert.equal(env.read(env.configPath), text)
+  for (const f of Object.values(env.files)) assert.equal(env.read(f.path), f.text)
+  const calls = env.calls()
+  assert.equal(calls.length, 2 * (times || 1), calls.join("\n"))
+  calls.forEach((call, i) => assert.ok(call.startsWith(PUT_BACK[i % 2]), call))
+  assert.deepEqual(env.leftovers(), [])
+}
+
+test("settings that Omarchy's defaults replaced come back, to the letter", t => {
+  const env = setup(t, { bar: { id: ID, odd: "it's 100% $HOME \\ `x` \"ü\" 󰍜" } })
+  const before = env.read(env.configPath)
+  env.replaceAt(2, replacement())
+  assert.equal(env.run(env.command()), 0)
+  assertPutBack(env, before)
+})
+
+test("line breaks at the end of shell.json stay as many as they were", t => {
+  for (const end of ["", "\n", "\n\n\n"]) {
+    const rawConfig = JSON.stringify({ version: 1, bar: { id: ID, barcraft: {} } }) + end
+    const env = setup(t, { rawConfig })
+    env.replaceAt(1, replacement())
+    env.run(env.command())
+    assert.equal(env.read(env.configPath), rawConfig)
+  }
+})
+
+test("they come back again when the defaults do", t => {
+  const env = setup(t, { bar: { id: ID } })
+  const before = env.read(env.configPath)
+  env.replaceAt(2, replacement())
+  env.replaceAt(5, replacement(c => { c.bar.layout.center[0].format = "dddd" }))
+  env.run(env.command())
+  assertPutBack(env, before, 2)
+})
+
+test("a newer save is the one that comes back", t => {
+  const env = setup(t, { bar: { id: ID } })
+  const config = env.config()
+  config.bar.barcraft.skin = "nord"
+  const newer = JSON.stringify(config)
+  env.replaceAt(2, newer)
+  env.replaceAt(4, replacement())
+  env.run(env.command())
+  assertPutBack(env, newer)
+})
+
+test("so is one that came right after a program had finished", t => {
+  const env = setup(t, { rawConfig: "" })
+  const wearing = skin => JSON.stringify({ version: 1, bar: { id: ID, barcraft: { skin } } })
+  env.saveInPlaceAt(1, wearing("islands"))
+  env.replaceAt(2, wearing("nord"))
+  env.replaceAt(4, replacement())
+  env.run(env.command("none", "", wearing("frosted")))
+  assertPutBack(env, wearing("nord"))
+})
+
+test("a program that takes its time gets what it saved, not what was there before", t => {
+  // It opened shell.json, which emptied it, and Omarchy replaced the file before
+  // the program had written a word. Its words go into the old file.
+  const env = setup(t, { rawConfig: "" })
+  const old = JSON.stringify({ version: 1, bar: { id: ID, barcraft: { skin: "frosted" } } })
+  const saved = JSON.stringify({ version: 1, bar: { id: ID, barcraft: { skin: "nord" } } }) + "\n"
+  const program = fs.openSync(env.configPath, "r+")
+  t.after(() => fs.closeSync(program))
+  const into = "/proc/" + process.pid + "/fd/" + program
+  env.replaceAt(1, replacement())
+  env.at(4, "head -c 20 '" + env.prepare(saved) + "' > " + into)
+  env.at(6, "cat '" + env.prepare(saved) + "' > " + into)
+  env.run(env.command("none", "", old))
+  assertPutBack(env, saved)
+})
+
+test("when it never finishes, the settings from before come back", t => {
+  for (const rawConfig of ["", "{ \"version\": 1, \"bar\": { \"id\""]) {
+    const env = setup(t, { rawConfig })
+    const old = JSON.stringify({ version: 1, bar: { id: ID, barcraft: { skin: "frosted" } } })
+    env.replaceAt(1, replacement())
+    env.run(env.command("none", rawConfig, old))
+    assertPutBack(env, old)
+  }
+})
+
+test("a program that saves the file in the end needs no help", t => {
+  const env = setup(t, { rawConfig: "" })
+  const saved = JSON.stringify({ version: 1, bar: { id: ID, barcraft: { skin: "nord" } } })
+  env.replaceAt(1, replacement())
+  env.saveInPlaceAt(8, saved)
+  env.run(env.command("none", "", JSON.stringify({ version: 1, bar: { id: ID, barcraft: {} } })))
+  assert.equal(env.read(env.configPath), saved)
+  untouched(env)
+})
+
+test("a save that takes its time and names another bar gets that bar", t => {
+  const env = setup(t, { rawConfig: "" })
+  const saved = JSON.stringify({ version: 1, bar: { id: "someone.else", barcraft: {} } })
+  const program = fs.openSync(env.configPath, "r+")
+  t.after(() => fs.closeSync(program))
+  env.replaceAt(1, replacement())
+  env.at(3, "cat '" + env.prepare(saved) + "' > /proc/" + process.pid + "/fd/" + program)
+  env.run(env.command("none", "", JSON.stringify({ version: 1, bar: { id: ID, barcraft: {} } })))
+  assert.equal(env.read(env.configPath), saved)
+  assert.equal(env.read(env.files.icons.path), env.userToml)
+})
+
+test("what somebody wanted is not taken back", t => {
+  const defaultBar = c => { c.bar = copy(DEFAULTS.bar) }
+  const cases = {
+    "omarchy bar use": c => { c.bar.id = "someone.else" },
+    "omarchy bar reset": c => { delete c.bar.id },
+    "omarchy bar defaults": defaultBar,
+    "omarchy bar defaults, with nothing else ever changed": c => { defaultBar(c); c.version = 1; c.idle = DEFAULTS.idle; c.dock = DEFAULTS.dock; c.plugins = [] },
+    "a shell.json of somebody's own": c => { delete c.bar.barcraft; delete c.bar.id; c.dock = { pinned: [] } }
+  }
+  for (const [name, edit] of Object.entries(cases)) {
+    const env = setup(t, { bar: { id: ID } })
+    const config = env.config()
+    edit(config)
+    env.replaceAt(2, JSON.stringify(config))
+    env.run(env.command())
+    const after = env.config()
+    assert.equal(after.bar.id, config.bar.id, name)
+    assert.deepEqual(after.idle, config.idle, name)
+    assert.deepEqual(env.calls().filter(call => call.startsWith("logger")), [], name)
+    assert.equal(env.read(env.files.icons.path), env.userToml, name)
+  }
+})
+
+test("defaults that differ in anything but a widget's own settings are no accident", t => {
+  const edits = [
+    c => { c.idle.lock = 600 },
+    c => { c.bar.position = "left" },
+    c => { c.bar.layout.left.push({ id: "omarchy.weather" }) },
+    c => { c.bar.layout.center.reverse() },
+    c => { c.plugins.push({ id: "someone.service" }) },
+    c => { c.bar.barcraft = {} }
+  ]
+  for (const edit of edits) {
+    const env = setup(t, { bar: { id: ID } })
+    const theirs = replacement(edit)
+    env.replaceAt(2, theirs)
+    env.run(env.command())
+    assert.equal(env.read(env.configPath), theirs)
+  }
+})
+
+test("an old shell.json put back by hand stays, even one like the defaults", t => {
+  // Into the file that is there, which is what the shell never does.
+  const ours = JSON.stringify({ version: 1, bar: { id: ID, barcraft: {} } })
+  for (const now of ["", ours]) {
+    const env = setup(t, { rawConfig: now })
+    env.saveInPlaceAt(1, replacement())
+    env.run(env.command("none", now, ours))
+    assert.equal(env.read(env.configPath), replacement())
+    assert.deepEqual(env.calls(), [])
+    assert.equal(env.read(env.files.icons.path), env.userToml)
+  }
+})
+
+test("a shell.json somebody deleted stays with Omarchy's defaults", t => {
+  const env = setup(t)
+  fs.unlinkSync(env.configPath)
+  env.replaceAt(2, replacement())
+  env.run(env.command("none", null, JSON.stringify({ version: 1, bar: { id: ID, barcraft: {} } })))
+  assert.equal(env.read(env.configPath), replacement())
+  assert.equal(env.read(env.files.icons.path), env.userToml)
+})
+
+test("nothing brings back a Barcraft that is no longer installed", t => {
+  const env = setup(t, { bar: { id: ID } })
+  env.at(1, "rm -r '" + env.plugin.folder + "'")
+  env.replaceAt(2, replacement())
+  env.run(env.command())
+  assert.equal(env.read(env.configPath), replacement())
+  assert.equal(env.read(env.files.icons.path), env.userToml)
+})
+
+test("a shell.json linked from dotfiles stays a link", t => {
+  const env = setup(t, { bar: { id: ID } })
+  const before = env.read(env.configPath)
+  const target = env.configPath + ".dotfiles"
+  fs.renameSync(env.configPath, target)
+  fs.symlinkSync(target, env.configPath)
+  env.at(2, "mv '" + env.prepare(replacement()) + "' '" + target + "'")
+  env.run(env.command())
+  assert.equal(fs.readlinkSync(env.configPath), target)
+  assertPutBack(env, before)
+})
+
+test("the bar going again leaves the rest to the script started then", t => {
+  const env = setup(t, { bar: { id: ID } })
+  // The stamp holds the process of the newest one, here at first this one's.
+  env.at(1, "[ \"$(cat '" + env.stamp + "')\" -gt 1 ] && echo 'someone else' > '" + env.stamp + "'")
+  env.replaceAt(1, replacement())
+  assert.equal(env.run(env.command()), 0)
+  assert.equal(env.read(env.configPath), replacement())
+  assert.equal(env.read(env.stamp), "someone else\n")
+  untouched(env)
+})
+
+test("the settings are on no command line, where other users could read them", t => {
+  const env = setup(t, { bar: { id: ID, layout: { left: [{ id: "x", token: "s3cret" }] } } })
+  const spy = path.join(path.dirname(env.configPath), "bin")
+  for (const name of ["jq", "cat", "md5sum", "sh"]) {
+    const real = spawnSync("sh", ["-c", "command -v " + name], { encoding: "utf8" }).stdout.trim()
+    fs.writeFileSync(path.join(spy, name), "#!" + (name === "sh" ? real : "/bin/sh") + "\nprintf '%s ' \"$@\" >> \"$LOG.spy\"\nenv >> \"$LOG.spy\"\nexec " + real + " \"$@\"\n", { mode: 0o755 })
+  }
+  env.replaceAt(2, replacement())
+  const leaving = env.command()
+  assert.ok(!leaving.command.join("\n").includes("s3cret"))
+  assert.ok(leaving.environment.BARCRAFT_KEEP.includes("s3cret"))
+  leaving.command[0] = "/bin/sh"
+  env.run(leaving)
+  assert.ok(env.read(env.configPath).includes("s3cret"))
+  const seen = env.read(path.join(path.dirname(env.configPath), "log.spy"))
+  assert.ok(seen.includes("omarchy/shell.json"))
+  assert.ok(!seen.includes("s3cret"))
+})
+
+test("which settings are kept depends on what shell.json says when the bar goes", () => {
+  const named = id => JSON.stringify({ version: 1, bar: { id } })
+  const ours = named(ID)
+  assert.deepEqual(O.settingsToKeep(ours, "older", ID), { text: ours, unfinished: false })
+  for (const now of ["", "\n", "{ \"bar\": { \"id\"", "[]", "null", "3", "{ \"bar\": 3 }"])
+    assert.deepEqual(O.settingsToKeep(now, ours, ID), { text: ours, unfinished: true }, now)
+  assert.deepEqual(O.settingsToKeep("", "", ID), { text: "", unfinished: true })
+  for (const now of [null, "{}", "{ \"bar\": {} }", named(""), named("omarchy.bar"), named("someone.else")])
+    assert.deepEqual(O.settingsToKeep(now, ours, ID), { text: "", unfinished: false }, String(now))
+  // More than a process can be given.
+  assert.equal(O.settingsToKeep(JSON.stringify({ bar: { id: ID, x: "ü".repeat(40000) } }), "", ID).text, "")
 })

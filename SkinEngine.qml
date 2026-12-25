@@ -1408,6 +1408,10 @@ Item {
   property bool migrated: false
 
   onConfigBlockChanged: if (stateLoaded) Qt.callLater(engine.applyConfigBlock)
+  // One save can change the look and name another bar. By then the engine is on
+  // its way out.
+  property bool _gone: false
+  Component.onDestruction: _gone = true
 
   function stateJson() {
     return JSON.stringify(SkinParser.stateToJson(
@@ -1546,7 +1550,7 @@ Item {
   }
 
   function applyConfigBlock() {
-    var block = configBlock
+    var block = _gone ? null : configBlock
     if (!block) return
     var st = null
     try {

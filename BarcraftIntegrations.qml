@@ -10,7 +10,8 @@ import "UpdateNotice.js" as UpdateNotice
 // - [bar] icon token overrides in ~/.config/omarchy/shell.toml
 // - Explicit on-demand GitHub manifest update check + external links
 // - The notification that an installed update waits for a shell restart
-// - Taking all of that back out when another bar takes over
+// - Taking all of that back out when another bar takes over, and putting back
+//   shell.json when Omarchy's defaults replace it
 Item {
   id: integrations
 
@@ -179,18 +180,46 @@ Item {
   // the files themselves, so one written before the last shell start counts too.
   Component.onDestruction: {
     if (!isPrimary) return
-    var command = OmarchyFiles.leaveCommand(userShellJsonPath, "thepixelgardener.barcraft", engine.preBlurBackground, {
+    var id = "thepixelgardener.barcraft"
+    var shellJson = _readNow(userShellJsonPath)
+    Quickshell.execDetached(OmarchyFiles.leaveCommand({
+      path: userShellJsonPath,
+      keep: OmarchyFiles.settingsToKeep(shellJson.exists ? shellJson.text : null, _lastShellJson, id)
+    }, { id: id, folder: pluginDir }, engine.preBlurBackground, {
       icons: _readNow(userShellTomlPath),
       menu: _readNow(menuExtensionPath),
       hook: _readNow(updateHookPath)
-    }, Qt.md5, legacyUpdateHookScripts())
-    if (command) Quickshell.execDetached(command)
+    }, Qt.md5, legacyUpdateHookScripts()))
   }
 
   function _readNow(path) {
     leavingFile.path = path
     leavingFile.reload()
-    return { path: path, text: String(leavingFile.text() || "") }
+    var text = String(leavingFile.text() || "")
+    return { path: path, text: text, exists: leavingFile.loaded }
+  }
+
+  // shell.json as it was when it last named Barcraft. By the time the bar goes,
+  // a program that saves the file in place may have emptied it.
+  property string _lastShellJson: ""
+
+  FileView {
+    id: shellJsonFile
+    path: integrations.isPrimary ? integrations.userShellJsonPath : ""
+    watchChanges: true
+    printErrors: false
+    onLoaded: {
+      var now = String(text() || "")
+      if (OmarchyFiles.barIn(now) === "thepixelgardener.barcraft") integrations._lastShellJson = now
+    }
+    // Once it has settled: a change during a read would be missed.
+    onFileChanged: shellJsonTimer.restart()
+  }
+
+  Timer {
+    id: shellJsonTimer
+    interval: 200
+    onTriggered: shellJsonFile.reload()
   }
 
   FileView {

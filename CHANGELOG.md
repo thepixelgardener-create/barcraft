@@ -31,6 +31,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Your settings survive a program that saves `shell.json` in place. Such a program empties the file first, and under any replacement bar Omarchy could then put its defaults there: skin, widgets and everything else in the file were gone (omacom/omarchy#12990). Barcraft now puts back what the program saved.
 - **Paste** works again. Since 0.9.3 the button did nothing and didn't say so either, so a skin someone sent as text only worked when saved as a file.
 - Widgets that go missing come back by themselves in about a second. Saving `shell.json` in place, as many editors do, or switching from another replacement bar right after a shell start could leave only the Studio button until you restarted the shell (omacom/omarchy#12516, #22666). Barcraft now notices and has Omarchy load them again, without closing open panels.
 - Floating, the default skin, and Editorial are solid again after a blurred skin. Once Frosted or another blurred one had been worn, they stayed see-through until the shell restarted. They also no longer turn see-through because another display wears a blurred skin.

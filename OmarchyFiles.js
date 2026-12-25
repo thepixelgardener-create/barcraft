@@ -779,25 +779,97 @@ function backgroundCommand(configPath, saved, background) {
 }
 
 // ---------------------------------------------------------------------------
-// Putting Omarchy's look back when another bar takes over
+// When the bar goes: putting back Omarchy's look, or shell.json
 
-// Barcraft's changes to Omarchy last as long as Barcraft is the bar: its blur,
-// icon sizes, menu entries and update hook go when it does, and come back with
-// it (SkinEngine's settleTimer). Runs detached, because by then the bar is gone,
-// and so is the plugin folder when Barcraft is being removed. Changes nothing
-// until shell.json names another bar, which it never does when the shell only
-// restarts or reloads its config.
-// $1 shell.json, $2 Barcraft's id, $3 the background from before its blur, or
-// empty, $4 WRITE_FILE_SCRIPT, $5 REMOVE_IF_UNCHANGED_SCRIPT. Then for each file
+// The bar a shell.json names, or "" for a text that is empty, cut short or no
+// config at all.
+function barIn(text) {
+  var config = null
+  try { config = JSON.parse(text) } catch (e) {}
+  if (!config || typeof config !== "object" || Array.isArray(config)) return ""
+  var bar = config.bar || {}
+  return typeof bar === "object" ? String(bar.id || "omarchy.bar") : ""
+}
+
+// What to keep of shell.json when the bar goes. `now` is its text at that
+// moment, or null without the file, and `last` the last one that named Barcraft.
+// Returns { text, unfinished }: `unfinished` when a program is still saving the
+// file, and no text when the file names another bar or is gone, because then
+// somebody wanted that.
+function settingsToKeep(now, last, id) {
+  var bar = now === null ? "omarchy.bar" : barIn(now)
+  var text = bar === id ? now : bar === "" ? last : ""
+  return { text: text.length > MAX_ARGUMENT_TEXT ? "" : text, unfinished: bar === "" }
+}
+
+// The bar goes for one of three reasons, and shell.json tells within a few
+// seconds which one:
+//
+// - Another bar takes over. Barcraft's changes to Omarchy last as long as
+//   Barcraft is the bar: its blur, icon sizes, menu entries and update hook go
+//   when it does, and come back with it (SkinEngine's settleTimer).
+// - The shell restarts, or a program that saves shell.json in place emptied it
+//   for a moment. It names Barcraft, now or soon, and Barcraft comes back.
+// - The same, but Omarchy's defaults replace the file. While it is empty, the
+//   shell shows its own bar with its defaults, and saves all of them as soon as
+//   the world clock there writes down its first cities (omarchy#12990). That
+//   takes every setting of the user's along, so shell.json goes back to what it
+//   was.
+//
+// Runs detached, because by then the bar is gone, and so is the plugin folder
+// when Barcraft is being removed.
+// $1 shell.json, $2 Barcraft's id, $3 its folder, $4 "unfinished" when a program
+// is still saving shell.json, $5 the background from before Barcraft's blur, or
+// empty, $6 WRITE_FILE_SCRIPT, $7 REMOVE_IF_UNCHANGED_SCRIPT. Then for each file
 // with lines of Barcraft's: its path, its MD5, and the MD5 and text without
 // them, both empty when nothing else is left and the file goes.
+// BARCRAFT_KEEP is the text of shell.json to keep, or empty. Widgets can have
+// passwords in there, and other users can read a command line.
 var LEAVE_SCRIPT =
-  "config=$1; id=$2; before=$3; write=$4; remove=$5; shift 5; " +
-  "active() { jq -r '.bar.id // \"\" | if . == \"\" then \"omarchy.bar\" else . end' \"$config\" 2>/dev/null; }; " +
+  "config=$1; id=$2; folder=$3; unfinished=$4; before=$5; write=$6; remove=$7; shift 7; " +
+  "keep=$BARCRAFT_KEEP; unset BARCRAFT_KEEP; " +
+  // When the bar goes again before this is over, the script started then takes
+  // over: it knows what shell.json said last.
+  "newest=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/barcraft-leaving}; " +
+  "is_newest() { ! read -r pid 2>/dev/null <\"$newest\" || [ \"$pid\" = $$ ]; }; " +
+  "if [ -n \"$newest\" ]; then echo $$ >\"$newest\"; trap 'is_newest && rm -f \"$newest\"' EXIT; fi; " +
+  // Omarchy replaces the file rather than writing into it. What a program still
+  // saves then goes to the old one, which nothing but this descriptor reaches.
+  "[ ! -e \"$config\" ] || command exec 3<\"$config\"; " +
+  // The text of a file. The dot keeps the line breaks at its end.
+  "read_text() { text=$(cat \"$1\" 2>/dev/null; echo .); text=${text%.}; }; " +
+  "named_bar() { printf %s \"$text\" | jq -r '.bar.id // \"\" | if . == \"\" then \"omarchy.bar\" else . end' 2>/dev/null; }; " +
+  "md5() { md5sum | cut -d' ' -f1; }; " +
+  // Whether Omarchy's defaults replaced the file: in a new file, as they are but
+  // for what a widget keeps in its entry. Without even that they are somebody's
+  // reset.
+  "replaced() { " +
+  "  [ -n \"$keep\" ] && [ -e \"$folder\" ] && [ ! \"$config\" -ef /proc/self/fd/3 ] && " +
+  "  printf %s \"$text\" | jq -e --slurpfile defaults \"$OMARCHY_PATH/config/omarchy/shell.json\" '" +
+  "    def widgets: .bar.layout[] |= map(.id? // .); " +
+  "    $defaults[0] as $plain | . != $plain and widgets == ($plain | widgets)" +
+  "  ' >/dev/null 2>&1; " +
+  "}; " +
+  "put_back() { " +
+  "  printf %s \"$keep\" | sh -c \"$write\" sh \"$(readlink -f \"$config\")\" \"$(printf %s \"$keep\" | md5)\" 0 0 '' \"$(printf %s \"$1\" | md5)\" '' || return; " +
+  "  omarchy-shell shell reloadConfig >/dev/null 2>&1; " +
+  "  logger -t barcraft \"Omarchy's defaults had replaced $config while it was being saved. Put it back.\"; " +
+  "}; " +
   "tries=0; " +
-  "while bar=$(active); [ -z \"$bar\" ] || [ \"$bar\" = \"$id\" ]; do " +
-  "  tries=$((tries + 1)); [ \"$tries\" -lt 20 ] || exit 0; " +
-  "  sleep 0.2; " +
+  "while :; do " +
+  "  read_text \"$config\"; bar=$(named_bar); " +
+  "  is_newest || exit 0; " +
+  "  if [ \"$bar\" = \"$id\" ]; then keep=${keep:+$text}; unfinished=; " +
+  "  elif [ -n \"$bar\" ]; then " +
+  "    replaced || break; " +
+  "    defaults=$text; " +
+  // The program gets three seconds to finish. Then the settings from before go
+  // back.
+  "    if [ -n \"$unfinished\" ]; then read_text /proc/self/fd/3; [ -z \"$(named_bar)\" ] || { keep=$text; unfinished=; }; fi; " +
+  "    if [ -z \"$unfinished\" ] || [ \"$tries\" -ge 30 ]; then put_back \"$defaults\"; fi; " +
+  "  fi; " +
+  "  tries=$((tries + 1)); [ \"$tries\" -lt 40 ] || exit 0; " +
+  "  sleep 0.1; " +
   "done; " +
   // A background that is no longer glassy was changed since, by the user. So was
   // a Glassy that the settings no longer have a background from before for.
@@ -812,11 +884,13 @@ var LEAVE_SCRIPT =
   "  shift 4; " +
   "done"
 
-// The command for LEAVE_SCRIPT, or null when Barcraft has nothing to put back.
-// `files` holds the text of shell.toml (icons), omarchy-menu.jsonc (menu) and
-// the update hook (hook), each as { path, text }.
+// LEAVE_SCRIPT as Quickshell.execDetached takes it. `shellJson` is { path, keep }
+// with settingsToKeep's answer, `plugin` { id, folder }. `files` holds the text
+// of shell.toml (icons), omarchy-menu.jsonc (menu) and the update hook (hook),
+// each as { path, text }. Also started with nothing to keep or to put back, to
+// end one that is still running.
 // A file too long for an argument keeps Barcraft's lines.
-function leaveCommand(configPath, id, preBlurBackground, files, md5, legacyHooks) {
+function leaveCommand(shellJson, plugin, preBlurBackground, files, md5, legacyHooks) {
   var edits = []
   function leave(file, next) {
     if (next === null || next === file.text || next.length > MAX_ARGUMENT_TEXT) return
@@ -827,8 +901,11 @@ function leaveCommand(configPath, id, preBlurBackground, files, md5, legacyHooks
   if (files.menu.text.indexOf(MENU_BEGIN) >= 0) leave(files.menu, menuEdit(files.menu.text, null))
   if (isPristineUpdateHook(files.hook.text, md5, legacyHooks)) leave(files.hook, "")
   var before = preBlurBackground === "none" || preBlurBackground === "opaque" ? preBlurBackground : ""
-  if (!before && edits.length === 0) return null
-  return ["sh", "-c", LEAVE_SCRIPT, "sh", configPath, id, before, WRITE_FILE_SCRIPT, REMOVE_IF_UNCHANGED_SCRIPT].concat(edits)
+  return {
+    command: ["sh", "-c", LEAVE_SCRIPT, "sh", shellJson.path, plugin.id, plugin.folder, shellJson.keep.unfinished ? "unfinished" : "",
+      before, WRITE_FILE_SCRIPT, REMOVE_IF_UNCHANGED_SCRIPT].concat(edits),
+    environment: { BARCRAFT_KEEP: shellJson.keep.text }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -886,6 +963,8 @@ if (typeof module !== "undefined") {
     applyMenuBlock: applyMenuBlock,
     menuEdit: menuEdit,
     backgroundCommand: backgroundCommand,
+    barIn: barIn,
+    settingsToKeep: settingsToKeep,
     leaveCommand: leaveCommand,
     parseSemver: parseSemver,
     compareSemver: compareSemver,

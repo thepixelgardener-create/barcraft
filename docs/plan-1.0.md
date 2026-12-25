@@ -209,9 +209,20 @@ Written 2026-12-25.
 - In Qt: a name shows only on the tile that is pointed at.
 - In the real shell, on both channels: Studio stays at the same pixel while it previews skins.
 
-### 17. Release
+### 17. Settings that survive a save (done on `dev`, 2026-12-26)
 
-- Open: put `shell.json` back when a quick save has cost it its settings (see #13104 below). Barcraft leaves the bar at that moment and could notice.
+**Why.** A program that saves `shell.json` in place empties it first. Omarchy then shows its own bar, whose world clock can write Omarchy's defaults over the file (see #13104 below). Skin, widgets and every other setting in it are gone, and so is what the program was saving.
+
+**Do**
+- The script that cleans up after Barcraft's bar also watches `shell.json`. When the defaults replace it, the script puts back what the program saved, or the settings from before if the program never finishes.
+- What somebody wanted stays: another bar, a reset, a deleted file, an uninstall. The defaults only count as an accident in a new file that differs from Omarchy's in nothing but what a widget keeps in its own entry.
+
+**Tests**
+- In the real shell, 210 saves on both channels, quick ones and slow ones: nothing lost, and the file put back 57 times. Before, 6 of 15 slow ones lost everything.
+- `tests/leave.test.js` covers each way the bar can go, and `tests/real-shell.sh` a slow save and a reset.
+
+### 18. Release
+
 - `CHANGELOG.md`, `manifest.json` and `SkinEngine.qml` say 0.99.5. The animated marketplace preview is already on `dev` and ships with it.
 - These all pass:
   - the node tests, `scripts/qmllint.sh` and `tests/qt.sh`
@@ -251,7 +262,7 @@ Written 2026-12-25.
 All five were open on 2026-12-25.
 
 - [#22689](https://github.com/omacom/omarchy/pull/22689): widgets survive a bar switch. The repair in 0.99.5 is then no longer needed, but does no harm.
-- [#13104](https://github.com/omacom/omarchy/pull/13104): keep the last valid `shell.json` while the file is empty. Without it, Omarchy's world-clock widget can write Omarchy's defaults over a file that a program empties and fills again as it saves. That happens under any replacement bar and never with Omarchy's own: on 4.6.3 in 8 of 10 saves that left the file empty for 0.2 to 0.3 s, and in 4 of 60 that filled it at once (3 of 60 with 0.99.1).
+- [#13104](https://github.com/omacom/omarchy/pull/13104): keep the last valid `shell.json` while the file is empty. Without it, Omarchy's world-clock widget can write Omarchy's defaults over a file that a program empties and fills again as it saves. That happens under any replacement bar and never with Omarchy's own: on 4.6.3 in 8 of 10 saves that left the file empty for 0.2 to 0.3 s, and in 4 of 60 that filled it at once (3 of 60 with 0.99.1). Barcraft 0.99.5 puts the file back itself, but Omarchy's bar still shows for about a second.
 - [#13194](https://github.com/omacom/omarchy/pull/13194): widgets reach their own service under a replacement bar.
 - [#21626](https://github.com/omacom/omarchy/pull/21626): battery history in the power panel under a replacement bar.
 - [#19592](https://github.com/omacom/omarchy/pull/19592): an updated plugin runs its new code without a shell restart. Barcraft's notification then never shows.

@@ -107,6 +107,15 @@ Switching bars and `omarchy plugin remove` both put Omarchy's own look back. Bar
 - `bar.barcraft`, the Studio button's place in `bar.layout` and your saved skins stay too. Only Barcraft reads them.
 - The shell has to be running. If you remove Barcraft while it is stopped, the changes above stay until you undo them.
 
+### When Omarchy's defaults replace `shell.json`
+
+Some programs empty a file before they write it. If Omarchy reads `shell.json` at that moment, it shows its own bar until the file has text again, and that bar can save Omarchy's defaults over the file ([omarchy#12990](https://github.com/omacom/omarchy/issues/12990)).
+
+Barcraft watches `shell.json` for four seconds after its bar goes away. If the defaults turn up, it writes back what the program saved or, if the program doesn't finish within three seconds, the settings from before. `journalctl -t barcraft` shows when that happened.
+
+- `omarchy bar defaults`, `omarchy refresh shell`, switching bars and deleting the file all do what they say.
+- A `shell.json` of more than 32,000 characters is left as it is.
+
 ---
 
 ## Development

@@ -187,6 +187,24 @@ stop() { keep_log; stop_scratch_shell; }
 # Saves a file the way many editors do: emptied first, then written.
 save_in_place() { cp "$1" "$keep/saving"; : >"$1"; sleep "${2:-0}"; cat "$keep/saving" >"$1"; }
 
+# A program that takes its time does the same, but writes into the file it
+# opened. While that is empty, Omarchy's own bar can replace it with a
+# shell.json of Omarchy's defaults, and the program's text goes nowhere.
+saves_slowly() {
+  local pause
+  for pause in 0.3 0.5 0.7; do
+    jq --arg pause "$pause" '.mine = $pause' "$config" >"$keep/saving"
+    { sleep "$pause"; cat "$keep/saving"; } >"$config"
+    sleep 2
+    within 4 saved && within 6 shows 1 1 ||
+      { echo "#   empty for $pause s, then: $(jq -c '{mine, bar: .bar.id, skin: .bar.barcraft.skin}' "$config") $missing"; return 1; }
+  done
+}
+saved() { [[ $(jq -S . "$config") == "$(jq -S . "$keep/saving")" ]]; }
+
+# Whether shell.json has nothing but Omarchy's defaults for the bar.
+is_reset() { jq -e '.bar | has("id") or has("barcraft") | not' "$config" >/dev/null && shows 1 0; }
+
 edit_config() { jq "$1" "$config" >"$config.new" && mv "$config.new" "$config"; }
 
 blur() { [[ -e $SCRATCH_HOME/.local/state/omarchy/toggles/hypr/bar-glassy.lua ]] && echo on || echo off; }
@@ -400,6 +418,8 @@ for pause in 0 0.1 1; do
   check "gets its widgets back when shell.json is saved in place (empty for $pause s)" within 6 shows 1 1
 done
 
+check "loses no setting when a program takes its time to save shell.json" saves_slowly
+
 hyprctl output create headless >/dev/null 2>&1
 check "shows them on a second monitor" within 8 shows 2 2
 save_in_place "$config"
@@ -412,6 +432,12 @@ run omarchy-bar use omarchy.bar
 check "hands over to Omarchy's bar" within 8 shows 1 0
 run omarchy-bar use "$id"
 check "and takes over again" within 8 shows 1 1
+cp "$config" "$keep/before.json"
+run omarchy-bar defaults
+sleep 5
+check "a bar the user resets stays reset" is_reset
+cp "$keep/before.json" "$config.new" && mv "$config.new" "$config"
+within 8 shows 1 1
 
 run omarchy-plugin-clone omarchy.bar
 other=$(find "$omarchy_home/plugins" -mindepth 1 -maxdepth 1 ! -name "$id" -printf '%f\n' | head -1)
