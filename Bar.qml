@@ -266,7 +266,10 @@ Item {
 
   Component {
     id: pluginBarApiComponent
-    PluginBarApi { }
+    PluginBarApi {
+      // Barcraft: panels ask for it, to keep clear of a floating bar.
+      function barSizeFor(screenName) { return root.barSizeFor(screenName) }
+    }
   }
 
   function publicLayoutConfig() {

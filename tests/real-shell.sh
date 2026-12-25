@@ -300,6 +300,31 @@ studio_works() {
   barcraft setSkin floating
 }
 
+# Where Studio's panel is on the plain wallpaper. The bar above it is left out,
+# and so is its shadow.
+studio_at() { grim -g "0,44 960x300" -t ppm - | magick - -fuzz 10% -trim -format '%X%Y' info:; }
+
+# Studio previews the skin that is pointed at. Skins put its button in different
+# places, and a panel that went along would bring another skin under the pointer.
+# With the button at the right end, the screen's edge would hold it in place.
+stays_put() {
+  local at
+  edit_config '.bar.layout.right |= (map(select(.id == "'"$id"'")) + map(select(.id != "'"$id"'")))'
+  sleep 1
+  within 8 shows 1 1
+  barcraft setSkin liquid
+  barcraft studio skins
+  sleep 1
+  at=$(studio_at)
+  for _ in {1..8}; do
+    press Down
+    sleep 0.5
+    [[ $(studio_at) == "$at" ]] || { echo "#   from $at to $(studio_at)"; return 1; }
+  done
+  press Escape
+  barcraft setSkin floating
+}
+
 # The user's own Glassy, which Studio's Glass blur turns off.
 brings_glassy_back() {
   barcraft studio effects
@@ -431,6 +456,7 @@ barcraft setSkin floating
 within 5 rests_at "$plain"
 check "skins picked quickly one after the other end up right" keeps_up_with_quick_picks
 check "undo and redo take Omarchy's background along" undoes_and_redoes
+check "Studio stays where it is while it previews skins" stays_put
 check "Studio copies, pastes, saves, renames and deletes a skin by keyboard" studio_works
 
 mkdir -p "$omarchy_home/bar/skins"
