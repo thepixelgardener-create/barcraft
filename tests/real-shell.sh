@@ -409,8 +409,10 @@ sleep 3
 check "a Glassy the user picks stays through a restart" background glassy
 run omarchy-bar background none
 sleep 1
-stop
-start_scratch_shell
+# In a running shell a new bar answers before it has read its settings.
+run omarchy-bar use omarchy.bar
+within 8 shows 1 0
+run omarchy-bar use "$id"
 check "keeps a skin picked before its settings are read" picks_at_once
 barcraft setSkin floating
 within 5 rests_at "$plain"

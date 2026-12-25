@@ -169,7 +169,7 @@ Written 2026-12-25.
 
 **Tests**
 - The real-shell test compares the bar's color before and after a blurred skin, over a blue wallpaper, and checks that Omarchy standard is clear.
-- It also picks a skin as soon as a new bar answers.
+- It also switches to Barcraft and picks a skin as soon as it answers. The version before lost that skin every time.
 
 ### 15. Release
 
@@ -186,6 +186,9 @@ Written 2026-12-25.
 
 - Someone else installs it, sends and receives a skin, and uninstalls it, without help.
 - Whatever that turns up is fixed.
+- Two short flickers are gone or accepted:
+  - A new bar shows Floating before it changes to the saved skin: about 0.1 s after a shell start, 0.4 s after a bar switch.
+  - The bar's background is missing for one or two frames when a skin with a see-through fill and a bezel goes on, such as Frosted. The bezel's Canvas in [SkinSurface.qml](../SkinSurface.qml) is the likely cause.
 - The release check from 0.99.5 passes again.
 
 ---
