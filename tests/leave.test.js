@@ -9,7 +9,7 @@ const crypto = require("node:crypto")
 const fs = require("node:fs")
 const os = require("node:os")
 const path = require("node:path")
-const { spawnSync } = require("node:child_process")
+const { spawn, spawnSync } = require("node:child_process")
 const { test } = require("node:test")
 const O = require("../OmarchyFiles.js")
 
@@ -663,6 +663,77 @@ test("also of one that opens up just before they are written", t => {
   assert.deepEqual(env.calls(), [])
   assert.deepEqual(env.leftovers(), [])
   assert.equal(env.read(env.files.icons.path), env.userToml)
+})
+
+test("and stay private at every step of the writer, whatever another program does then", async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "barcraft-steps-test-"))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const secret = "s3cret\n"
+  const bin = path.join(root, "bin")
+  fs.mkdirSync(bin)
+  // Each command counts itself, and the other program acts right before or after
+  // number $AT. Once the text is written, each looks for it in files others can
+  // read. Nobody holds the file open here, and to look for that takes long.
+  for (const name of ["cat", "chgrp", "chmod", "cp", "cut", "getfacl", "grep", "ls", "md5sum", "mkdir", "mktemp", "mv", "rm", "sed", "stat"]) {
+    const real = spawned(["sh", "-c", "command -v " + name]).stdout.trim()
+    if (real) fs.writeFileSync(path.join(bin, name), `#!/bin/sh
+PATH=\${PATH#*:}; cd "$NOTES"
+echo >> calls; n=0; while read -r _; do n=$((n + 1)); done < calls
+act() { [ $n -lt $AT ] || [ -d acted ] || { mkdir acted 2>/dev/null && (cd "$FOLDER"; eval "$ACT"); }; }
+[ $WHEN = after ] || act
+if [ "$1" = -rlsx ]; then result=1; else "${real}" "$@"; result=$?; fi
+[ $WHEN = before ] || act
+[ ${name} != cat ] || : > written
+[ ! -e written ] || [ ! -d acted ] || find "$FOLDER" -type f -perm /077 -exec grep -l s3cret {} + >> seen
+exit $result
+`, { mode: 0o755 })
+  }
+  let saves = 0
+  async function save(when, at, act) {
+    const folder = path.join(root, "folder-" + ++saves), notes = path.join(root, "notes-" + saves)
+    const target = path.join(folder, "shell.json"), seen = path.join(notes, "seen")
+    fs.mkdirSync(folder)
+    fs.mkdirSync(notes)
+    fs.writeFileSync(target, "defaults\n")
+    fs.chmodSync(target, 0o600)
+    const perm = spawned(["sh", "-c", O.PERM + "perm \"$1\"", "sh", target]).stdout.trim()
+    const writer = spawn("sh", ["-c", O.WRITE_FILE_SCRIPT, "sh", target, md5(secret), "0", "0", "", md5("defaults\n"), "", perm], {
+      stdio: ["pipe", "ignore", "ignore"],
+      env: Object.assign({}, process.env, { PATH: bin + ":" + process.env.PATH, FOLDER: folder, NOTES: notes, WHEN: when, AT: String(at), ACT: act })
+    })
+    // It can end before it has read the text.
+    writer.stdin.on("error", () => {})
+    writer.stdin.end(secret)
+    const status = await new Promise(resolve => writer.on("close", resolve))
+    return {
+      status, folder: fs.readdirSync(folder), calls: fs.readFileSync(path.join(notes, "calls"), "utf8").length,
+      seen: fs.existsSync(seen) ? fs.readFileSync(seen, "utf8") : "",
+      text: fs.existsSync(target) ? fs.readFileSync(target, "utf8") : null
+    }
+  }
+  const { calls, ...undisturbed } = await save("before", 1, ":")
+  assert.deepEqual(undisturbed, { status: 0, folder: ["shell.json"], seen: "", text: secret })
+  assert.ok(calls > 15, "only " + calls + " commands were seen")
+
+  const acts = {
+    "tidies up the folder": "rm -f .barcraft.*",
+    "moves the file aside": "mv shell.json aside",
+    "opens the file to all": "grep -q s3cret shell.json || chmod 644 shell.json"
+  }
+  const cases = Object.entries(acts).flatMap(([name, act]) => ["before", "after"].flatMap(when =>
+    Array.from({ length: calls }, (_, i) => ({ name, act, when, at: i + 1 }))))
+  await Promise.all(Array.from({ length: os.availableParallelism() }, async () => {
+    for (let next; (next = cases.pop());) {
+      const { name, act, when, at } = next
+      const after = await save(when, at, act)
+      const where = [name, when, "command", at, "of", calls + ":", JSON.stringify(after)].join(" ")
+      assert.equal(after.seen, "", where)
+      // Either all of it is written, or nothing.
+      const moved = name.startsWith("moves")
+      assert.ok(after.status === 0 && !moved ? after.text === secret : [secret, "defaults\n"].concat(moved ? null : []).includes(after.text), where)
+      assert.deepEqual(after.folder.filter(file => file.startsWith(".barcraft")), [], where)
+    }
+  }))
 })
 
 test("settings stay where they are when nobody can tell who may read them", t => {

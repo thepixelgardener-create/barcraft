@@ -166,6 +166,9 @@ var WRITE_FILE_SCRIPT =
   "mkdir -p -- \"$dir\" || exit 1; " +
   "tmp=$(mktemp \"$dir/.barcraft.XXXXXX\") || exit 1; " +
   "trap 'rm -f -- \"$tmp\"' EXIT; " +
+  // Descriptor 5 stays this very file. The name can come to mean a new one that
+  // everybody can read, when another program tidies up the folder meanwhile.
+  "{ command exec 5<\"$tmp\"; } 2>/dev/null || exit 1; " +
   "orig_perm=; old_perm=; " +
   "if [ ! -L \"$dest\" ] && [ -f \"$dest\" ]; then " +
   "  copy_meta \"$dest\" \"$tmp\" || exit 1; " +
@@ -177,12 +180,12 @@ var WRITE_FILE_SCRIPT =
   "  old_perm=$(perm \"$old\") || exit 1; " +
   "else m=$(umask); chmod \"$(printf '%o' $(( 0666 & ~m )))\" -- \"$tmp\" || exit 1; fi; " +
   "if [ \"$mkexec\" = 1 ] && [ -z \"$orig_perm\" ]; then chmod 0755 -- \"$tmp\" || exit 1; fi; " +
-  "tmp_perm=$(perm \"$tmp\") || exit 1; " +
-  // The text goes in last, and only if just the right people can read $tmp,
-  // wherever it got its permissions from.
+  "tmp_perm=$(perm /proc/self/fd/5) || exit 1; " +
+  // The text goes in last, and only if just the right people can read it there,
+  // wherever the permissions came from.
   "[ -z \"$expect_perm\" ] || [ \"$tmp_perm\" = \"$expect_perm\" ] || exit 3; " +
-  "cat > \"$tmp\" || exit 1; " +
-  "[ \"$(md5 < \"$tmp\")\" = \"$want\" ] || exit 1; " +
+  "cat > /proc/self/fd/5 || exit 1; " +
+  "[ \"$tmp\" -ef /proc/self/fd/5 ] && [ \"$(md5 <&5)\" = \"$want\" ] || exit 1; " +
   "if [ \"$expect\" = missing ]; then ln -T -- \"$tmp\" \"$dest\" 2>/dev/null || exit 3; " +
   "elif [ \"$noclobber\" = 1 ]; then ln -T -- \"$tmp\" \"$dest\" 2>/dev/null || exit 2; " +
   "elif [ -n \"$expect\" ]; then " +
