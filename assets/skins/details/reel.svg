@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="66" height="64" viewBox="0 0 66 64">
+  <defs>
+    <radialGradient id="wound"><stop offset=".45" stop-color="#4a2716"/><stop offset="1" stop-color="#8a4a24"/></radialGradient>
+    <linearGradient id="hub" x2="0" y2="1"><stop stop-color="#fff0cf"/><stop offset="1" stop-color="#e2c18a"/></linearGradient>
+  </defs>
+  <path d="M13.5 28.5Q12 43.5 11.5 49 9.5 56 17 56" fill="none" stroke="#e97b3c" stroke-width="2.4" stroke-linecap="round"/>
+  <circle cx="34" cy="28.5" r="20.5" fill="url(#wound)" stroke="#faa968" stroke-width="1.8"/>
+  <g fill="none" stroke="#c9783f" stroke-opacity=".45"><circle cx="34" cy="28.5" r="15.6"/><circle cx="34" cy="28.5" r="18"/></g>
+  <circle cx="34" cy="28.5" r="13" fill="url(#hub)"/>
+  <circle cx="34" cy="28.5" r="9" fill="#05182e"/>
+  <path d="M34 19V24M34 33V38M25.8 23.8L30.1 26.3M37.9 30.8L42.2 33.3M25.8 33.3L30.1 30.8M37.9 26.3L42.2 23.8" stroke="#f6dcac" stroke-width="3.4"/>
+</svg>

@@ -1,0 +1,6 @@
+module qs.Commons
+singleton Border 1.0 ../../../../kit/Theme/Border.qml
+singleton Color 1.0 ../../../../kit/Theme/Color.qml
+singleton Style 1.0 ../../../../kit/Theme/Style.qml
+singleton Util 1.0 ../../../../kit/Theme/Util.qml
+Translations 1.0 Translations.qml

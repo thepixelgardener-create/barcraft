@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.Commons
 import qs.Ui
 import "SkinParser.js" as SkinParser
@@ -58,11 +59,61 @@ BarWidget {
     heldEngine = want
     if (heldEngine && typeof heldEngine.holdStudio === "function") heldEngine.holdStudio()
   }
-  onPanelOpenChanged: syncStudioHold()
+  onPanelOpenChanged: {
+    if (panelOpen) {
+      settled = false
+      hangsAt = Math.max(panel.barThickness, (bar ? bar.barSize : 0) + Style.gapsOut) + Style.gapsOut
+    }
+    syncStudioHold()
+  }
   onHostEngineChanged: syncStudioHold()
   Component.onDestruction: {
     if (heldEngine && typeof heldEngine.releaseStudio === "function") heldEngine.releaseStudio()
     heldEngine = null
+  }
+
+  // ---- Where Studio hangs. Skins put the button in different places and need
+  // more or less room, and a panel that went along would slide away under the
+  // pointer. So it stays where it opened, low enough for a floating skin, and
+  // only makes way for one that is thicker than the built-in ones.
+  property bool settled: false
+  property real settledAt: 0
+  property real hangsAt: 0
+  readonly property var barWindow: button.QsWindow.window
+  readonly property real buttonAt: {
+    const _ = buttonWatcher.transform  // mapToItem on its own doesn't notice moves
+    var at = barWindow ? button.mapToItem(barWindow.contentItem, 0, 0) : Qt.point(0, 0)
+    return root.vertical ? at.y : at.x
+  }
+
+  TransformWatcher {
+    id: buttonWatcher
+    a: root.barWindow ? root.barWindow.contentItem : null
+    b: button
+  }
+
+  Timer {
+    interval: 250
+    running: root.panelOpen
+    onTriggered: {
+      root.settledAt = root.buttonAt
+      root.settled = true
+    }
+  }
+
+  // On another edge of the screen it follows the button again.
+  Connections {
+    target: root.bar
+    ignoreUnknownSignals: true
+    function onPositionChanged() { root.settled = false }
+  }
+
+  Item {
+    id: anchor
+    x: root.settled && !root.vertical ? root.settledAt - root.buttonAt : 0
+    y: root.settled && root.vertical ? root.settledAt - root.buttonAt : 0
+    width: button.width
+    height: button.height
   }
 
   // ---- Panel contract the bar routes summon/hide/toggle and Tab through.
@@ -169,13 +220,14 @@ BarWidget {
 
   KeyboardPanel {
     id: panel
-    anchorItem: button
+    anchorItem: anchor
     owner: root
     bar: root.bar
     open: root.panelOpen
+    gap: Math.max(Math.min(Style.gapsOut, Style.space(4)), root.hangsAt - panel.barThickness)
     centerOnBar: false
     focusTarget: panel.loadedContent
-    contentWidth: panel.fittedContentWidth(Style.space(450))
+    contentWidth: panel.fittedContentWidth(Style.space(474))
     contentHeight: panel.fittedContentHeight(panel.loadedContentHeight)
 
     content: PanelKeyCatcher {
@@ -188,7 +240,7 @@ BarWidget {
       onCloseRequested: root.close()
       onDeleteRequested: studio.navDelete()
       onTabRequested: function(direction) { root.switchPanel(direction) }
-      onTextKey: function(text, modifiers) { studio.navText(text) }
+      onTextKey: function(text, modifiers) { studio.navText(text, modifiers) }
 
       StudioContent {
         id: studio

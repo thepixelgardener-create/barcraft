@@ -111,9 +111,11 @@ Column {
   // As many swatches to a strip as the width holds.
   readonly property int perStrip: Math.max(4, Math.floor(width / (Style.space(22) + (Style.spacing.xxs + Math.max(1, Style.space(2))) * 2 + Style.spacing.xxs)))
 
+  // In rows of about the same length: 24 colors make 12 and 12, not 13 and 11.
   function chunks(list) {
     var out = []
-    for (var i = 0; i < list.length; i += perStrip) out.push({ start: i, items: list.slice(i, i + perStrip) })
+    var row = Math.ceil(list.length / Math.max(1, Math.ceil(list.length / perStrip)))
+    for (var i = 0; i < list.length; i += row) out.push({ start: i, items: list.slice(i, i + row) })
     return out
   }
 

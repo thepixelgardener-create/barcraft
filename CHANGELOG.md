@@ -5,6 +5,53 @@ All notable changes to Barcraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.99.5] - 2026-12-26
+
+**After this update, run `omarchy restart shell` once.** Until then the shell keeps running the version from before.
+
+### Added
+
+- Eight new skins, which makes 35.
+  - Essentials: **Tiles** wears the border of your windows, **Keycaps** has raised islands like the keys of a keyboard, **Vivid** is in your accent color, and **Dusk** fades from the theme's selection color into its background.
+  - Omarchy signatures: **Nord** with northern lights over snowy peaks, **Everforest** with a cabin between misty pines, **Catppuccin** with a cat and its ball of yarn, and **Rose Pine** with a rose and pine sprigs on cream paper.
+- The [animated marketplace preview](preview.gif) shows the same widgets in four skins — Tokyo Night, Last Horizon, Jade Horse and Gargantuan.
+- The reference says [what 1.x keeps](docs/reference.md#what-1x-keeps): the skin format, the names of the built-in skins, the `omarchy-shell barcraft` commands and your settings.
+- Undo and redo for every change to a skin: picking one, each setting, **Paste**, **Reset** and Omarchy standard, on every display. Press `Ctrl+Z` and `Ctrl+Shift+Z` in Studio, click the arrows beside the tabs, or run `omarchy-shell barcraft undo` and `redo`. Picking another skin no longer loses unsaved edits. This replaces **Undo paste**.
+- **Your skins** also shows while it is empty, with a line on how to save one.
+- After an update Barcraft reminds you to restart the shell: in a notification with a **Restart shell** button, in Studio under **Behavior**, and in the doctor. Until then Omarchy keeps running the old version (omacom/omarchy#6981), although the doctor used to name the new one.
+- `omarchy-shell barcraft doctor` names widgets that didn't load, and widgets that may miss data because Omarchy keeps a background service to its own bar. The README explains that limit and links the fixes proposed to Omarchy.
+
+### Changed
+
+- The gallery in Studio is all pictures, evenly spaced. A tile shows the name of its skin when you point at it or reach it by keyboard, and the chosen skin has a frame in the accent color.
+- Omarchy looks the way it did before when you switch to another bar or uninstall Barcraft. The background from before a blurred skin comes back, and Barcraft's icon sizes, menu entries and update hook go. They return when Barcraft does. Saved skins and settings stay. Uninstalling is now a single command, `omarchy plugin remove thepixelgardener.barcraft`.
+- The theme guide recommends `shell.bar-skin.toml` only. It used to offer a `[bar-skin]` section in `shell.toml` first, but Omarchy stops generating shell colors for a theme that brings its own `shell.toml`. Themes that already ship a full one can keep the section there.
+- Retro 82 has a design of its own, a navy cassette with its tape running between two reels, in the colors of Omarchy's theme of that name. It used to be a plain charcoal strip.
+- The bar is in step with Omarchy 4.6.3. Omarchy's "close everything" also closes popups of custom widgets, and on Omarchy's development version the menu hides panels that have nothing to show, such as Power on a PC without a battery.
+
+### Fixed
+
+- Your settings survive a program that saves `shell.json` in place. Such a program empties the file first, and under any replacement bar Omarchy could then put its defaults there: skin, widgets and everything else in the file were gone (omacom/omarchy#12990). Barcraft now puts back what the program saved.
+- **Paste** works again. Since 0.9.3 the button did nothing and didn't say so either, so a skin someone sent as text only worked when saved as a file.
+- Widgets that go missing come back by themselves in about a second. Saving `shell.json` in place, as many editors do, or switching from another replacement bar right after a shell start could leave only the Studio button until you restarted the shell (omacom/omarchy#12516, #22666). Barcraft now notices and has Omarchy load them again, without closing open panels.
+- Floating, the default skin, and Editorial are solid again after a blurred skin. Once Frosted or another blurred one had been worn, they stayed see-through until the shell restarted. They also no longer turn see-through because another display wears a blurred skin.
+- **Glass blur** in Studio turns off a Glassy bar you picked in Omarchy. The switch showed it as on, but pressing it did nothing. It also works while every display has a skin of its own, and with Omarchy standard on.
+- The gallery keeps the selected skin in view when you move through it by keyboard. When a message such as "Saved" went away, the key hints could cover the last row.
+- A Glassy bar you pick yourself stays. If you had used a blurred skin before, the next shell start set the background back to what it was before that skin.
+- Skins picked quickly one after the other end up right. Going from a blurred skin to a plain one and back within a moment could leave the bar blurred or the blur missing, and on a slow disk even bring back the skin you had just left. Barcraft and Omarchy's `omarchy-bar background` each rewrite all of `shell.json`, so now one waits for the other.
+- A skin picked with a command or shortcut right after the bar starts stays. For almost half a second the saved settings weren't read yet, and then replaced it.
+- The blur of a skin always turns on. On Omarchy 4.6.3 the bar and `omarchy-bar background glassy` turn it on at the same moment, and now and then that made the command fail and undo the change.
+- Deleting a saved skin leaves the displays that wear it as they are. Each keeps the look as unsaved edits, as the main skin already did, instead of switching to the main skin.
+- Right after installing, a built-in skin you pick stays on although a saved skin has the same name. The first shell restart used to switch to the saved one.
+- Letting go of a slider where you picked it up no longer counts as an edit.
+- **Auto-hide** turns on at the first press while Omarchy standard is on. If the skin under it hides too, the first press used to show the skin with auto-hide off.
+- When a skin file changes just as you save over it, Studio asks again and remembers the name. The second **Save** used to write a new file named after the skin you started from.
+- Studio stays where it opened. It used to move along with its button, which every skin puts in a slightly different place, so pointing at one skin could preview the one beside it.
+- Studio and the panels of other plugins keep the same distance from a floating bar as Omarchy's own panels. They used to touch it.
+- The line under the button of an open panel also shows on a bar in the accent color.
+- Gallery tiles show the frame of a signature along its whole length, islands no longer overlap in them, and the scrollbar no longer covers their right edge.
+- German: the hint for the Omarchy menu names the place it really has there, **Aussehen → Menüleiste**, and several texts are clearer.
+
 ## [0.99.1] - 2026-12-13
 
 ### Fixed

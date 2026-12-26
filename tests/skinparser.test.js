@@ -7,6 +7,8 @@ const P = Object.assign(
   require(path.join(__dirname, "..", "OmarchyFiles.js")),
   require(path.join(__dirname, "..", "SkinParser.js"))
 )
+const H = require(path.join(__dirname, "..", "SkinHistory.js"))
+const qmlTypes = require("./qml-types.js")
 
 let passed = 0
 function test(name, fn) {
@@ -304,7 +306,7 @@ test("classic presets follow Omarchy sizing with distinct glass and pill corners
 
 test("built-in presets include statusline and amiga with expected defaults", () => {
   const list = P.builtinSkins()
-  assert.strictEqual(list.length, 27)
+  assert.strictEqual(list.length, 35)
   const dev = list.find(s => s.id === "statusline")
   assert.ok(dev)
   assert.strictEqual(dev.id, "statusline")
@@ -554,7 +556,8 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   const ctx = vm.createContext({
     SkinParser: P,
     OmarchyFiles: P,
-    Qt: { md5 },
+    SkinHistory: H,
+    Qt: { md5, callLater: fn => fn() },
     console,
     userSkins: [],
     skinDiagnostics: [],
@@ -563,7 +566,6 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
     legacySkinsDir: "/demo/legacy-skins",
     revision: 0,
     standard: false,
-    _standardRev: 0,
     followTheme: false,
     themeSkin: null,
     activeSkinId: "statusline",
@@ -574,7 +576,14 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
     monitorSkins: { "DP-2": "child" },
     monitorDrafts: {},
     monitorDraftBaseHashes: {},
-    pasteUndoSnapshots: {},
+    barConfig: null,
+    preBlurBackground: "",
+    _glassyBack: false,
+    _undoLooks: [],
+    _redoLooks: [],
+    _stepOpen: false,
+    _lastEdit: "",
+    _lastEditAt: 0,
     _editTokens: {},
     _tokenEpoch: 0,
     _legacyWaits: 0,
@@ -633,14 +642,16 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
     get() { return ctx.standard && !(ctx.previewSkin && ctx.previewScreen === "") }
   })
 
+  qmlTypes(ctx, "SkinEngine.qml")
   const fns = [
-    "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft", "_setPasteUndo", "canUndoPasteFor",
+    "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft",
+    "_look", "_remember", "_closeStep", "canUndo", "undo", "_stepTo", "_wear", "isUserSkin", "_ownGlassy", "currentOmarchyBackground",
     "_draftBaseHashFor", "_setDraftBaseHash", "_captureDraftBaseHash",
     "findSkinById", "monitorSkinFor", "monitorDraftFor", "hasMonitorAssignment", "hasMonitorSkin", "hasDraftFor",
     "committedSkinFor", "skinForScreen", "standardFor", "targetBaseId", "isSkinShared",
     "barSizePxOf", "edgePxOf", "zoneFor", "chosenIdFor",
-    "previewById", "clearPreview", "clearPasteUndo", "currentName", "updateField",
-    "exportToml", "importText", "undoPaste", "selectSkin", "selectForScreen", "resetTarget", "resetToPreset"
+    "previewById", "clearPreview", "currentName", "updateField",
+    "exportToml", "importText", "selectSkin", "selectForScreen", "resetTarget"
   ]
   vm.runInContext("var engine = this;\n" + fns.map(method).join("\n"), ctx)
 
@@ -704,12 +715,10 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   assert.strictEqual(ctx.committedSkinFor("DP-2").name, "Portrait")
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 44)
   assert.strictEqual(ctx.committedSkinFor("").name, "Statusline")
-  assert.strictEqual(ctx.canUndoPasteFor("DP-2"), true)
-  assert.strictEqual(ctx.canUndoPasteFor(""), false)
-  assert.strictEqual(ctx.undoPaste("DP-2"), true)
+  assert.strictEqual(ctx.undo(), true)
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 36)
 
-  // 4b) Standard preview & multi-monitor standardFor scoping + paste undo standard guard.
+  // 4b) Standard preview & multi-monitor standardFor scoping.
   ctx.previewScreen = ""
   ctx.previewSkin = P.standardSkin()
   assert.strictEqual(ctx.standardFor(""), true, "hovering Omarchy tile previews standard on Main")
@@ -724,9 +733,10 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
 
   // 5) Strict paste: typo or unknown preset alongside valid name preserves current draft and undo history.
   const prevLen = notices.length
+  const history = ctx._undoLooks
   assert.strictEqual(ctx.importText("[bar-skin]\nname = \"Broken\"\npreset = \"missing\"\n", "DP-2"), false)
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 36)
-  assert.strictEqual(ctx.canUndoPasteFor("DP-2"), false)
+  assert.strictEqual(ctx._undoLooks, history)
   assert.strictEqual(notices[prevLen].key, "status.importError")
   assert.ok(/Line 3: unknown preset "missing"/.test(notices[prevLen].arg))
 
@@ -740,18 +750,16 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   assert.strictEqual(ctx.importText("[bar-skin]\nname = \"Only Name\"\ndescription = \"Nothing\"\n", "DP-2"), false)
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 36)
 
-  // 5b) Newer format (format = 2) applies known fields, warns with skipped keys, and keeps Undo paste.
+  // 5b) Newer format (format = 2) applies known fields, warns with skipped keys, and can be undone.
   assert.strictEqual(ctx.importText("[bar-skin]\nformat = 2\nname = \"Future\"\nheight = 42\nglow = 0.5\n", "DP-2"), true)
   assert.strictEqual(ctx.committedSkinFor("DP-2").name, "Future")
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 42)
-  assert.strictEqual(ctx.canUndoPasteFor("DP-2"), true)
   assert.strictEqual(notices[notices.length - 1].key, "status.importedAdjusted")
   assert.ok(/glow/.test(notices[notices.length - 1].arg))
-  // A subsequent broken paste must leave both the Future draft AND its Undo snapshot untouched.
+  // A subsequent broken paste must leave both the Future draft AND the way back untouched.
   assert.strictEqual(ctx.importText("[bar-skin]\nname = \"Bad\"\npreset = \"nope\"\n", "DP-2"), false)
   assert.strictEqual(ctx.committedSkinFor("DP-2").name, "Future")
-  assert.strictEqual(ctx.canUndoPasteFor("DP-2"), true)
-  assert.strictEqual(ctx.undoPaste("DP-2"), true)
+  assert.strictEqual(ctx.undo(), true)
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 36)
 
   // 6) Clamped value paste applies skin and reports the adjustment.
@@ -761,7 +769,7 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   assert.ok(/Line 3: height adjusted to 56/.test(notices[notices.length - 1].arg))
 
   // 7) Undo on Main skin restores Statusline, leaving DP-2 draft intact.
-  assert.strictEqual(ctx.undoPaste(""), true)
+  assert.strictEqual(ctx.undo(), true)
   assert.strictEqual(ctx.committedSkin.name, "Statusline")
   assert.strictEqual(ctx.committedSkinFor("DP-2").height, 36)
 
@@ -776,15 +784,11 @@ test("SkinEngine handlers: single-pass scan, per-monitor editing/zones, diagnost
   assert.strictEqual(ctx.committedSkinFor("DP-2").name, "Statusline")
   ctx.selectForScreen("DP-2", "")
   assert.strictEqual(ctx.hasMonitorAssignment("DP-2"), false)
-  // Reset discards the Main draft but leaves Omarchy standard on; resetToPreset switches it off.
+  // Reset discards the Main draft but leaves Omarchy standard on.
   ctx.standard = true
   ctx.hasCustomDraft = true
   ctx.resetTarget("")
   assert.strictEqual(ctx.standard, true)
-  assert.strictEqual(ctx.hasCustomDraft, false)
-  ctx.hasCustomDraft = true
-  ctx.resetToPreset()
-  assert.strictEqual(ctx.standard, false)
   assert.strictEqual(ctx.hasCustomDraft, false)
 })
 
@@ -993,6 +997,28 @@ test("shell.json state round-trips studioButtonPlaced and draft base hashes", ()
   assert.strictEqual(legacy.draftBaseHash, "")
 })
 
+test("the settings read back as the same once Omarchy has sorted them", () => {
+  const sorted = value => !value || typeof value !== "object" ? value
+    : Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])]))
+  const lookup = id => P.builtinSkins().find(skin => skin.id === id) || null
+  const draft = height => P.normalizeSkin(Object.assign(P.copySkin(lookup("islands")), { height }), "islands", "custom")
+  const text = (st, meta) => JSON.stringify(P.stateToJson(st.activeSkinId, st.followTheme, st.draft, st.prefs, st.monitors, st.standard, st.monitorDrafts, meta))
+  const written = names => {
+    const st = { activeSkinId: "frosted", followTheme: false, draft: draft(33), prefs: P.normalizePrefs({ omarchyMenu: true }), monitors: {}, standard: false, monitorDrafts: {} }
+    const meta = { studioButtonPlaced: true, preBlurBackground: "none", presetsVersion: P.PRESETS_VERSION, draftBaseHash: "a".repeat(32), monitorDraftBaseHashes: {} }
+    names.forEach((name, i) => {
+      st.monitors[name] = "capsule"
+      st.monitorDrafts[name] = draft(name.length * 5)
+      meta.monitorDraftBaseHashes[name] = "b".repeat(32)
+    })
+    return text(st, meta)
+  }
+  const saved = written(["eDP-1", "DP-2", "HDMI-A-1", "DP-1"])
+  assert.strictEqual(written(["DP-1", "HDMI-A-1", "DP-2", "eDP-1"]), saved)
+  const st = P.stateFromJson(sorted(JSON.parse(saved)), lookup)
+  assert.strictEqual(text(st, st), saved)
+})
+
 test("StudioContent resets screenTarget when edited monitor disconnects without dropping saved monitor state", () => {
   const fs = require("fs")
   const vm = require("vm")
@@ -1015,6 +1041,7 @@ test("StudioContent resets screenTarget when edited monitor disconnects without 
       clearPreview: () => { previewCleared++ }
     }
   })
+  qmlTypes(ctx, "StudioContent.qml")
   vm.runInContext(m[1], ctx)
 
   // Still connected: stays on DP-2.
@@ -1113,6 +1140,7 @@ test("StudioContent only honours an overwrite confirmation on the target and has
       saveUserSkin: (name, force, target, hash) => { calls.push({ name, force, target, hash }); return { ok: true } }
     }
   })
+  qmlTypes(ctx, "StudioContent.qml")
   vm.runInContext(m[1], ctx)
   ctx.saveSkin()
   assert.deepStrictEqual(calls[0], { name: "Neon", force: false, target: "", hash: "" })
@@ -1259,9 +1287,9 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
     Quickshell: { screens: [{ name: "eDP-1" }, { name: "HDMI-A-1" }] },
     userSkins: [],
     builtinSkins: P.builtinSkins(),
+    barConfig: null,
     revision: 0,
     standard: false,
-    _standardRev: 0,
     followTheme: false,
     themeSkin: null,
     activeSkinId: "capsule",
@@ -1271,7 +1299,7 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
     monitorSkins: { "eDP-1": "capsule", "HDMI-A-1": "frosted" },
     monitorDrafts: {},
     monitorDraftBaseHashes: {},
-    pasteUndoSnapshots: { "": { activeSkinId: "floating" }, "HDMI-A-1": { monitorId: "capsule" } },
+    _remember() {},
     _editTokens: {},
     _tokenEpoch: 0,
     previewSkin: null,
@@ -1291,13 +1319,14 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
       return ctx.findSkinById(ctx.activeSkinId) || P.defaultSkin()
     }
   })
+  qmlTypes(ctx, "SkinEngine.qml")
   const fns = [
-    "normalizeTarget", "_bumpToken", "_setMonitorDraft", "_setPasteUndo",
+    "normalizeTarget", "_bumpToken", "_setMonitorDraft",
     "_draftBaseHashFor", "_setDraftBaseHash", "_captureDraftBaseHash",
     "findSkinById", "monitorSkinFor", "monitorDraftFor", "hasMonitorSkin", "hasDraftFor",
-    "committedSkinFor", "targetBaseId", "clearPreview", "clearPasteUndo",
+    "committedSkinFor", "targetBaseId", "clearPreview",
     "updateField", "selectForScreen", "clearAllMonitorSkins",
-    "_connectedScreenNames", "anyActiveSkinWantsBlur", "setBlur"
+    "_connectedScreenNames", "anyActiveSkinWantsBlur", "currentOmarchyBackground", "_ownGlassy", "setBlur"
   ]
   vm.runInContext("var engine = this;\n" + fns.map(method).join("\n"), ctx)
 
@@ -1327,15 +1356,13 @@ test("SkinEngine per-monitor blur tracking, setBlur, and clearAllMonitorSkins", 
   ctx.monitorDrafts = {}
   assert.strictEqual(ctx.anyActiveSkinWantsBlur(), false)
 
-  // clearAllMonitorSkins hands all displays back to Main while keeping Main's paste undo.
+  // clearAllMonitorSkins hands all displays back to Main.
   ctx.monitorDrafts = { "HDMI-A-1": P.normalizeSkin({ id: "capsule", radius: 20 }, "capsule", "custom") }
   ctx.monitorDraftBaseHashes = { "HDMI-A-1": "0123456789abcdef0123456789abcdef" }
   ctx.clearAllMonitorSkins()
   assert.strictEqual(JSON.stringify(ctx.monitorSkins), "{}")
   assert.strictEqual(JSON.stringify(ctx.monitorDrafts), "{}")
   assert.strictEqual(JSON.stringify(ctx.monitorDraftBaseHashes), "{}")
-  assert.ok(ctx.pasteUndoSnapshots[""])
-  assert.strictEqual(ctx.pasteUndoSnapshots["HDMI-A-1"], undefined)
   assert.ok(persists >= 1)
 })
 
@@ -1360,6 +1387,7 @@ test("StudioContent syncInitialScreenTarget lands on overridden host screen", ()
       clearPreview() {}
     }
   })
+  qmlTypes(ctx, "StudioContent.qml")
   vm.runInContext(m1[1] + "\n" + m2[1], ctx)
 
   // Host screen has its own override -> Studio opens targeting it.
@@ -1392,7 +1420,7 @@ test("Bar.qml restricts clear-bar transparency, mist, and Quake console blend to
   assert.ok(/readonly property bool sessionLocked:\s*root\.sessionLocked/.test(barQml))
 })
 
-test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 Clear Bar", () => {
+test("preBlurBackground persists valid values only", () => {
   const jsonNone = P.stateToJson("frosted", false, null, {}, {}, false, {}, { preBlurBackground: "none" })
   assert.strictEqual(jsonNone.preBlurBackground, "none")
   assert.strictEqual(P.stateFromJson(jsonNone).preBlurBackground, "none")
@@ -1400,126 +1428,6 @@ test("preBlurBackground persists valid values and syncBlur restores Omarchy 4.6 
   const jsonBad = P.stateToJson("frosted", false, null, {}, {}, false, {}, { preBlurBackground: "glassy" })
   assert.strictEqual(jsonBad.preBlurBackground, undefined)
   assert.strictEqual(P.stateFromJson({ preBlurBackground: "invalid" }).preBlurBackground, "")
-
-  const fs = require("fs")
-  const vm = require("vm")
-  const engineQml = fs.readFileSync(path.join(__dirname, "..", "SkinEngine.qml"), "utf8")
-  const mBg = engineQml.match(/^  (function currentOmarchyBackground\(\) \{[\s\S]*?^  \})/m)
-  const mSync = engineQml.match(/^  (function syncBlur\(\) \{[\s\S]*?^  \})/m)
-  assert.ok(mBg && mSync, "currentOmarchyBackground and syncBlur must exist in SkinEngine.qml")
-
-  const calls = []
-  let nextExitCode = 0
-  const ctx = vm.createContext({
-    isPrimary: true,
-    standard: false,
-    committedBlur: false,
-    barGlassy: false,
-    barTransparent: true,
-    barConfig: { background: "none" },
-    preBlurBackground: "",
-    _blurRestorePending: false,
-    persistDebounce: { restart() {} },
-    runCommand(argv, onDone) {
-      calls.push(Array.from(argv))
-      if (typeof onDone === "function") onDone(nextExitCode)
-    }
-  })
-  vm.runInContext("var engine = this;\n" + mBg[1] + "\n" + mSync[1], ctx)
-
-  // 1. Floating on default Omarchy 4.6 Clear Bar: leaves background untouched.
-  ctx.syncBlur()
-  assert.deepStrictEqual(calls, [])
-
-  // 2. Switch to Frosted: captures "none" and switches to glassy.
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "none")
-  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "glassy"])
-  ctx.barConfig = { background: "glassy" }
-  ctx.barGlassy = true
-
-  // 3. Switch back to Floating: restores "none" instead of clobbering to "opaque".
-  ctx.committedBlur = false
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "")
-  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "none"])
-  ctx.barConfig = { background: "none" }
-  ctx.barGlassy = false
-
-  // 4. Frosted -> straight to Omarchy standard: also restores "none".
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  ctx.barConfig = { background: "glassy" }
-  ctx.standard = true
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "")
-  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "none"])
-
-  // 5. Manual glassy inside Omarchy standard (preBlurBackground === ""): untouched.
-  const before = calls.length
-  ctx.barConfig = { background: "glassy" }
-  ctx.syncBlur()
-  assert.strictEqual(calls.length, before)
-
-  // 6. Independently enabled global Glassy (preBlurBackground === "") stays glassy
-  // when switching from a blur skin to a non-blur skin (never replaced with opaque).
-  ctx.standard = false
-  ctx.barConfig = { background: "glassy" }
-  ctx.barGlassy = true
-  ctx.preBlurBackground = ""
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "")
-  assert.strictEqual(calls.length, before)
-  ctx.committedBlur = false
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "")
-  assert.strictEqual(calls.length, before)
-
-  // 7. Failed background restore retains preBlurBackground so the next sync can retry.
-  ctx.barConfig = { background: "none" }
-  ctx.barGlassy = false
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "none")
-  ctx.barConfig = { background: "glassy" }
-  ctx.barGlassy = true
-  ctx.committedBlur = false
-  nextExitCode = 1
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "none", "failed restore must retain preBlurBackground")
-  nextExitCode = 0
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "", "successful retry clears preBlurBackground")
-
-  // 8. Returning to a blur skin while a restore is in flight re-enables glassy
-  //    and keeps preBlurBackground intact for a future leave.
-  let deferredRestore = null
-  ctx.barConfig = { background: "none" }
-  ctx.barGlassy = false
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  assert.strictEqual(ctx.preBlurBackground, "none")
-  ctx.barConfig = { background: "glassy" }
-  ctx.barGlassy = true
-  ctx.committedBlur = false
-  ctx.runCommand = (argv, onDone) => {
-    calls.push(Array.from(argv))
-    if (typeof onDone === "function") deferredRestore = onDone
-  }
-  ctx.syncBlur()
-  assert.strictEqual(ctx._blurRestorePending, true)
-  assert.ok(typeof deferredRestore === "function")
-  // User picks a blur skin before the restore finishes.
-  ctx.committedBlur = true
-  ctx.syncBlur()
-  const callsBeforeComplete = calls.length
-  deferredRestore(0)
-  assert.strictEqual(ctx._blurRestorePending, false)
-  assert.strictEqual(ctx.preBlurBackground, "none", "preBlurBackground must survive re-enabling blur")
-  assert.strictEqual(calls.length, callsBeforeComplete + 1)
-  assert.deepStrictEqual(calls[calls.length - 1], ["omarchy-bar", "background", "glassy"])
 })
 
 test("slugify and library scan: leading underscore, .TOML case, and newline parent dirs", () => {
@@ -1643,7 +1551,7 @@ test("all built-in presets round-trip cleanly, keep iconScale=1, carry en/de i18
   const en = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "i18n", "en.json"), "utf8"))
   const de = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "i18n", "de.json"), "utf8"))
   const list = P.builtinSkins()
-  assert.strictEqual(list.length, 27, "expected 27-preset gallery (8 essentials + 16 Omarchy signatures + 3 Wild Craft)")
+  assert.strictEqual(list.length, 35, "expected 35-preset gallery (12 essentials + 20 Omarchy signatures + 3 Wild Craft)")
   const seen = new Set()
   const validGroups = new Set(["essentials", "omarchy", "wild"])
   for (const s of list) {
@@ -1675,11 +1583,11 @@ test("all built-in presets round-trip cleanly, keep iconScale=1, carry en/de i18
 
   // Simulate SkinLook's WCAG auto-ink choice across representative dark & light palettes.
   const palettes = [
-    { name: "tokyo-night", background: "#1a1b26", darker_background: "#13141c", lighter_background: "#24283b", foreground: "#c0caf5", accent: "#7aa2f7" },
-    { name: "rose-pine", background: "#191724", darker_background: "#13111c", lighter_background: "#26233a", foreground: "#e0def4", accent: "#ebbcba" },
-    { name: "gruvbox", background: "#282828", darker_background: "#1d2021", lighter_background: "#3c3836", foreground: "#ebdbb2", accent: "#d79921" },
-    { name: "catppuccin-latte", background: "#eff1f5", darker_background: "#dce0e8", lighter_background: "#ffffff", foreground: "#4c4f69", accent: "#1e66f5" },
-    { name: "white", background: "#ffffff", darker_background: "#eceef2", lighter_background: "#f8f9fb", foreground: "#1b1d24", accent: "#3b82f6" }
+    { name: "tokyo-night", background: "#1a1b26", darker_background: "#13141c", lighter_background: "#24283b", foreground: "#c0caf5", accent: "#7aa2f7", selection: "#292e42" },
+    { name: "rose-pine", background: "#191724", darker_background: "#13111c", lighter_background: "#26233a", foreground: "#e0def4", accent: "#ebbcba", selection: "#403d52" },
+    { name: "gruvbox", background: "#282828", darker_background: "#1d2021", lighter_background: "#3c3836", foreground: "#ebdbb2", accent: "#d79921", selection: "#504945" },
+    { name: "catppuccin-latte", background: "#eff1f5", darker_background: "#dce0e8", lighter_background: "#ffffff", foreground: "#4c4f69", accent: "#1e66f5", selection: "#ccd0da" },
+    { name: "white", background: "#ffffff", darker_background: "#eceef2", lighter_background: "#f8f9fb", foreground: "#1b1d24", accent: "#3b82f6", selection: "#c0c0c0" }
   ]
   const hexRgb = h => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255]
   const srgb = c => c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4)
@@ -1707,6 +1615,11 @@ test("all built-in presets round-trip cleanly, keep iconScale=1, carry en/de i18
         const dWorst = Math.min(...surfaces.map(sf => ratio(sf, dark)))
         const lWorst = Math.min(...surfaces.map(sf => ratio(sf, light)))
         fg = dWorst >= lWorst ? dark : light
+      }
+      // Then the skin's own Text contrast deepens it (adjustColorContrast).
+      if (s.contrast > 1) {
+        const target = 0.2126 * fg[0] + 0.7152 * fg[1] + 0.0722 * fg[2] >= 0.45 ? 1 : 0
+        fg = fg.map(c => c + (target - c) * Math.min(0.65, (s.contrast - 1) * 0.95))
       }
       const worst = Math.min(...surfaces.map(sf => ratio(sf, fg)))
       assert.ok(worst >= 4.5, `${s.id} on ${pal.name} contrast ${worst.toFixed(2)} < 4.5`)
@@ -1738,9 +1651,20 @@ test("new built-in preset ids disambiguate colliding user skins, pin saved slugs
 
   const legacyState = P.stateFromJson({ skin: "crystal" })
   assert.strictEqual(legacyState.presetsVersion, 1)
+  assert.strictEqual(P.stateFromJson({ studioButtonPlaced: true }).presetsVersion, P.PRESETS_VERSION, "a new install has nothing to migrate")
   const v2Json = P.stateToJson("crystal", true, null, {}, {}, false, {}, { presetsVersion: P.PRESETS_VERSION })
   assert.strictEqual(v2Json.presetsVersion, P.PRESETS_VERSION)
   assert.strictEqual(P.stateFromJson(v2Json).presetsVersion, P.PRESETS_VERSION)
+})
+
+// Without it, a saved skin of the same name is taken off the bar by an update.
+test("every built-in that 0.99.1 didn't have says which presetsVersion it came with", () => {
+  const before = `floating islands frosted capsule editorial statusline liquid crystal lumon starship gargantuan retro-82
+    hackerman jade-horse kanagawa farbenlehre golden-spiral fugue matte-black ristretto ethereal last-horizon vantablack
+    tokyo-night matrix runeforge amiga`.split(/\s+/)
+  const added = P.builtinSkins().map(s => s.id).filter(id => !before.includes(id))
+  assert.deepStrictEqual(Object.keys(P.PRESET_SINCE).sort(), Array.from(added).sort())
+  assert.strictEqual(Math.max(...Object.values(P.PRESET_SINCE)), P.PRESETS_VERSION)
 })
 
 test("applyBarIconOverrides guards root bar.* / inline bar table and multiline array brackets", () => {
@@ -1874,9 +1798,10 @@ test("signature changes switch default ink while retaining explicit custom ink",
   const fn = text.match(/^  (function updateField\([^\n]*\) \{[\s\S]*?^  \})/m)[1]
   const ctx = vm.createContext({
     SkinParser: P, normalizeTarget: () => "", clearPreview() {}, hasDraftFor: () => true,
-    committedSkinFor: () => ctx.customSkin, _bumpToken() {}, persistDebounce: { restart() {} },
+    committedSkinFor: () => ctx.customSkin, _remember() {}, _bumpToken() {}, persistDebounce: { restart() {} },
     revision: 0, customSkin: P.builtinSkins().find(s => s.id === "farbenlehre")
   })
+  qmlTypes(ctx, "SkinEngine.qml")
   vm.runInContext(fn, ctx)
   ctx.updateField("art", "tokyo-night")
   assert.strictEqual(ctx.customSkin.customForeground, "")
@@ -1923,6 +1848,7 @@ test("applyConfigBlock suppresses Barcraft's own persisted stateJson echo includ
     applyState() { applied++ },
     syncIntegration() {}
   })
+  qmlTypes(ctx, "SkinEngine.qml")
   vm.runInContext("var engine = this;\n" + method("stateJson") + "\n" + method("applyConfigBlock"), ctx)
   const written = ctx.stateJson()
   ctx._lastConfigJson = written
@@ -1964,6 +1890,7 @@ test("syncMenu stays quiet on unreadable file when disabled and syncUpdateHook s
       removeFileIfUnchanged(_p, _h, done) { done(false, 1) }
     }
   })
+  qmlTypes(ctx, "BarcraftIntegrations.qml")
   vm.runInContext("var integrations = this;\n" + method("syncMenu") + "\n" + method("syncUpdateHook"), ctx)
 
   // Disabled omarchyMenu + unreadable file (e.g. symlink) must not emit status.menuConflict.

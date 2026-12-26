@@ -89,8 +89,9 @@ Column {
     navKey: "blur"
     label: tab.studio.sharedLabel(tab.studio.tr("label.blur", "Glass blur"))
     hint: tab.studio.tr("label.blurHint", "")
-    checked: tab.studio.engine ? tab.studio.engine.blurActive : false
-    onToggled: tab.studio.engine.setBlur(!tab.studio.engine.blurActive, tab.studio.screenTarget)
+    // The bars are blurred now, or would be if a display wore this skin.
+    checked: tab.look.blur || (!!tab.studio.engine && tab.studio.engine.blurActive)
+    onToggled: tab.studio.engine.setBlur(!checked, tab.studio.screenTarget)
   }
 
   StudioChoiceRow {

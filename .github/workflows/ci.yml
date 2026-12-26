@@ -56,12 +56,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends acl
 
-      - name: Run BarModel, SkinParser, SkinStore & security tests
+      - name: Run BarModel, SkinParser, SkinStore, background, uninstall, promise, undo & security tests
         run: |
           node tests/security.test.js
           node tests/barmodel.test.js
           node tests/skinparser.test.js
           node tests/skinstore.test.js
+          node tests/background.test.js
+          node tests/leave.test.js
+          node tests/promise.test.js
+          node tests/undo.test.js
 
       - name: Install Qt 6 test dependencies
         run: |
@@ -84,7 +88,4 @@ jobs:
         run: bash scripts/qmllint.sh
 
       - name: Run Qt Quick tests (offscreen)
-        env:
-          QT_QPA_PLATFORM: offscreen
-          QT_QUICK_BACKEND: software
-        run: /usr/lib/qt6/bin/qmltestrunner -input tests
+        run: bash tests/qt.sh

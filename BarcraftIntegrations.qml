@@ -1,12 +1,17 @@
 import QtQuick
+import Quickshell
 import Quickshell.Io
 import "OmarchyFiles.js" as OmarchyFiles
+import "UpdateNotice.js" as UpdateNotice
 
 // Peripheral Omarchy integrations owned by SkinEngine:
 // - Fenced Barcraft menu block in ~/.config/omarchy/extensions/omarchy-menu.jsonc
 // - Opt-in post-update drift hook in ~/.config/omarchy/hooks/post-update.d/barcraft-sync
 // - [bar] icon token overrides in ~/.config/omarchy/shell.toml
 // - Explicit on-demand GitHub manifest update check + external links
+// - The notification that an installed update waits for a shell restart
+// - Taking all of that back out when another bar takes over, and putting back
+//   shell.json when Omarchy's defaults replace it
 Item {
   id: integrations
 
@@ -21,7 +26,9 @@ Item {
   property bool isPrimary: true
   property bool settled: false
   property string pluginDir: ""
-  property string pluginVersion: ""
+  property string installedVersion: ""
+  property string runningVersion: ""
+  property string userShellJsonPath: ""
   property string userShellTomlPath: ""
   property string menuExtensionPath: ""
   property string updateHookPath: ""
@@ -169,6 +176,70 @@ Item {
     })
   }
 
+  // The bar is going away. Which files hold lines of Barcraft's is read from
+  // the files themselves, so one written before the last shell start counts too.
+  Component.onDestruction: {
+    if (!isPrimary) return
+    var id = "thepixelgardener.barcraft"
+    var shellJson = _readNow(userShellJsonPath)
+    Quickshell.execDetached(OmarchyFiles.leaveCommand({
+      path: userShellJsonPath,
+      keep: OmarchyFiles.settingsToKeep(shellJson.exists ? shellJson.text : null, _lastShellJson, id)
+    }, { id: id, folder: pluginDir }, engine.preBlurBackground, {
+      icons: _readNow(userShellTomlPath),
+      menu: _readNow(menuExtensionPath),
+      hook: _readNow(updateHookPath)
+    }, Qt.md5, legacyUpdateHookScripts()))
+  }
+
+  function _readNow(path) {
+    leavingFile.path = path
+    leavingFile.reload()
+    var text = String(leavingFile.text() || "")
+    return { path: path, text: text, exists: leavingFile.loaded }
+  }
+
+  // shell.json as it was when it last named Barcraft, as readSettings returns it.
+  // By the time the bar goes, a program that saves the file in place may have
+  // emptied it, and a link may point at another one.
+  property var _lastShellJson: null
+
+  FileView {
+    id: shellJsonFile
+    path: integrations.isPrimary ? integrations.userShellJsonPath : ""
+    watchChanges: true
+    printErrors: false
+    onLoaded: shellJsonReader.running = true
+    // Once it has settled: a change during a read would be missed.
+    onFileChanged: shellJsonTimer.restart()
+  }
+
+  Process {
+    id: shellJsonReader
+    command: OmarchyFiles.readCommand(integrations.userShellJsonPath)
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var read = OmarchyFiles.readSettings(text, "thepixelgardener.barcraft")
+        if (read) integrations._lastShellJson = read
+      }
+    }
+  }
+
+  Timer {
+    id: shellJsonTimer
+    interval: 200
+    onTriggered: shellJsonFile.reload()
+  }
+
+  FileView {
+    id: leavingFile
+    preload: false
+    blockAllReads: true
+    watchChanges: false
+    printErrors: false
+  }
+
   onCommittedIconScaleChanged: if (isPrimary && settled) iconScaleDebounce.restart()
 
   Timer {
@@ -231,7 +302,7 @@ Item {
     var cmp = null
     try {
       remote = OmarchyFiles.parseRemoteManifestVersion(_updatePayload, "thepixelgardener.barcraft")
-      cmp = remote ? OmarchyFiles.compareSemver(remote, pluginVersion) : null
+      cmp = remote ? OmarchyFiles.compareSemver(remote, installedVersion) : null
     } catch (e) {
       remote = ""
       cmp = null
@@ -247,15 +318,28 @@ Item {
       notice("status.updateAvailable", remote, false)
     } else if (cmp === 0) {
       updateState = "uptodate"
-      notice("status.updateCurrent", pluginVersion, false)
+      notice("status.updateCurrent", installedVersion, false)
     } else {
       updateState = "ahead"
-      notice("status.updateAhead", pluginVersion, false)
+      notice("status.updateAhead", installedVersion, false)
     }
   }
 
   function requestPluginUpdate() {
     engine.launchApp(["omarchy-launch-floating-terminal-with-presentation", "omarchy plugin update thepixelgardener.barcraft"])
+  }
+
+  function announceUpdate() {
+    if (!UpdateNotice.isNews(installedVersion)) return
+    // Transient, or Omarchy would show it again after that very restart.
+    engine.runCommand(["omarchy-notification-send", "--transient", "-t", "30000", "-g", "󰚰",
+      strings.t("notify.updateInstalled").replace("%1", installedVersion),
+      strings.t("notify.updateWaits").replace("%1", runningVersion),
+      "--action", strings.t("action.restartShell"), "omarchy-restart-shell"])
+  }
+
+  function restartShell() {
+    engine.launchApp(["omarchy-restart-shell"])
   }
 
   function openRepository() {

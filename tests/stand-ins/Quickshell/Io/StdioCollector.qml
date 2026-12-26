@@ -1,0 +1,8 @@
+import QtQuick
+
+QtObject {
+  property bool waitForEnd: false
+  property string text: ""
+  signal streamFinished()
+  function receive(output) { text = output; streamFinished() }
+}

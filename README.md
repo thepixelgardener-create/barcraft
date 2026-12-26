@@ -4,7 +4,7 @@
 </h1>
 
 <p align="center">
-  <strong>27 skins for Omarchy. Keep your widgets, shortcuts and layout.</strong><br>
+  <strong>35 skins for Omarchy. Keep your widgets, shortcuts and layout.</strong><br>
   Preview changes live, design your own bar and choose a different look for each monitor.
 </p>
 
@@ -22,9 +22,9 @@
   <a href="CHANGELOG.md">Changelog</a>
 </p>
 
-![Twelve Barcraft skins on the same widget layout, including Tokyo Night, Last Horizon, Jade Horse, Liquid and Matrix](assets/skins-showcase.webp)
+![Sixteen Barcraft skins on the same widgets, among them Tokyo Night, Catppuccin, Nord, Rose Pine, Liquid and Matrix](assets/skins-showcase.webp)
 
-**New in [0.99.0](https://github.com/thepixelgardener-create/barcraft/releases/tag/v0.99.0)** — Liquid, Crystal and 16 Omarchy signatures. Try **Artwork only** to add the Tokyo Night skyline or the mountains of Last Horizon while keeping your bar’s size and spacing.
+**New in [0.99.5](CHANGELOG.md)** — Eight more skins, among them Nord, Catppuccin and Rose Pine. `Ctrl+Z` takes back any change to a skin. The bar gets its widgets back by itself when Omarchy empties it. Switching to another bar or uninstalling leaves Omarchy the way it was.
 
 ## Install
 
@@ -36,24 +36,28 @@ omarchy plugin add https://github.com/thepixelgardener-create/barcraft --enable
 
 Click the **Barcraft** button on the right of your bar to open Studio. If you removed it, run `omarchy-shell barcraft restoreButton`.
 
+There is nothing else to install. **Copy** and **Paste** use `wl-clipboard`, and `inotify-tools` notices skin files you edit. Both come with Omarchy.
+
 <details>
 <summary><strong>Update, check the installation or switch back to Omarchy</strong></summary>
 
-Update a GitHub installation, then check the active skin, monitor assignments and saved-skin folder.
+Restart the shell after an update, because it keeps running the old version until then. The doctor shows which version runs, the skin on each display, the widgets and your saved skins.
 
 ```bash
 omarchy plugin update thepixelgardener.barcraft
+omarchy restart shell
 omarchy-shell barcraft doctor
 ```
 
 Choose **Omarchy** in Studio for the stock look while keeping Barcraft active. To switch back to the built-in bar, run `omarchy bar use omarchy.bar`.
 
-To uninstall, first turn off **Check after Omarchy updates** in Studio if you enabled it. Then run
+To uninstall, run
 
 ```bash
-omarchy bar use omarchy.bar
 omarchy plugin remove thepixelgardener.barcraft
 ```
+
+Either way Omarchy looks the way it did before. Barcraft takes back its blur, icon sizes, menu entries and update hook, and keeps your skins and settings in case you return.
 
 </details>
 
@@ -63,8 +67,8 @@ Hover over a skin or move with the arrow keys or `hjkl` to preview it on your ba
 
 | Full skin | Artwork only |
 | --- | --- |
-| Choose from 8 Essentials, 16 Omarchy signatures and 3 Wild Craft designs. | Keep your current layout and apply just the artwork. Choose **Clean** to remove it. |
-| ![Full skin gallery with Liquid selected](assets/studio-skins.webp) | ![Artwork gallery with Clean and the 19 illustrated designs](assets/studio-artwork.webp) |
+| Choose from 12 Essentials, 20 Omarchy signatures and 3 Wild Craft designs. A tile shows its name when you point at it. | Keep your current layout and apply just the artwork. Choose **Clean** to remove it. |
+| ![Full skin gallery with Liquid selected and Catppuccin previewed](assets/studio-skins.webp) | ![Artwork gallery with Clean and the 23 illustrated designs](assets/studio-artwork.webp) |
 
 **Right-click** the Barcraft button to cycle through Omarchy standard, your theme’s skin when available, Essentials and your saved skins. The full gallery stays in Studio.
 
@@ -87,13 +91,14 @@ Hover over a skin or move with the arrow keys or `hjkl` to preview it on your ba
 
 1. Pick a preset and change a setting. Name the draft at the bottom of Studio and press **Save**.
 2. Find it at the top of **Skins → Full skin → Your skins**. Each saved skin is a TOML file in `~/.config/omarchy/bar/skins/`.
-3. Use **Copy** to [share your skin](https://github.com/thepixelgardener-create/barcraft/issues/4). Use **Paste** to try someone else’s design and **Undo paste** to go back.
+3. Use **Copy** to [share your skin](https://github.com/thepixelgardener-create/barcraft/issues/4). Use **Paste** to try someone else’s design.
+4. Press `Ctrl+Z` to take back a change, `Ctrl+Shift+Z` to bring it back. [More about undo](docs/reference.md#undo).
 
 For a separate look on another display, select that monitor in Studio before applying a skin. Choose **Use main skin** to clear its override.
 
 ### Include a skin with your theme
 
-Add a `[bar-skin]` section to your theme’s `shell.toml` or create `shell.bar-skin.toml`. With **Follow theme skin** enabled, Barcraft applies it when someone switches to your theme. Their widgets and layout stay in place.
+Save the skin as `shell.bar-skin.toml` in your theme’s folder, next to `colors.toml`. With **Follow theme skin** enabled, Barcraft applies it when someone switches to your theme. Their widgets and layout stay in place. From 1.0 on, a skin that works [keeps working in every 1.x](docs/reference.md#what-1x-keeps).
 
 ```toml
 [bar-skin]
@@ -103,15 +108,16 @@ border       = "accent"
 border-alpha = 0.55
 ```
 
-The same block works as a standalone file in the saved-skin folder. See the [complete preset list and TOML guide](docs/skins.md) for live theme colors, automatic sizing and custom artwork.
+Don’t create a `shell.toml` for it: Omarchy would use that file instead of the colors it generates for your theme. The same block works as a standalone file in the saved-skin folder. See the [complete preset list and TOML guide](docs/skins.md) for live theme colors, automatic sizing and custom artwork.
 
 ## Compatibility
 
-Tested on Omarchy 4.6 (`4.6.0.r8743` and `4.6.0.r9000`), Quickshell 0.3.2, Qt 6.12.1 and Hyprland 0.57.2.
+Tested on Omarchy 4.6.3 and on its development version of 25 December 2026 (`fea2783`), with Quickshell 0.3.2, Qt 6.12.1 and Hyprland 0.57.2.
 
 - **Widgets and layout** — Barcraft uses Omarchy’s `bar.layout` in `shell.json`. Built-in widgets, the tray drawer and external layout editors work across all four screen edges.
-- **Third-party widgets** — Standalone, IPC, command and popup widgets work on replacement bars. Widgets that need their plugin’s background service through `bar.shell` require the stock `omarchy.bar`.
-- **Shared settings** — Icon scale and the optional menu integration use guarded edits to `shell.toml` and `omarchy-menu.jsonc`. If the filesystem lacks atomic exchange, Barcraft leaves those files alone. [See every file Barcraft writes](docs/reference.md#what-barcraft-writes).
+- **Third-party widgets** — Standalone, IPC, command and popup widgets work on replacement bars.
+- **What only Omarchy’s own bar can do** — Omarchy keeps some background services to its own bar. With any replacement bar, Barcraft included, the power panel has no battery history, the agents panel no local models, and some third-party widgets may miss data. `omarchy-shell barcraft doctor` names the affected widgets on your bar. Fixes for [third-party widgets](https://github.com/omacom/omarchy/pull/13194) and [battery history](https://github.com/omacom/omarchy/pull/21626) are waiting at Omarchy.
+- **Shared settings** — Icon size and the optional entries in the Omarchy menu are lines in `shell.toml` and `omarchy-menu.jsonc`. Barcraft changes only its own lines there and takes them out when you switch bars or uninstall. [See every file Barcraft writes](docs/reference.md#what-barcraft-writes).
 
 <details>
 <summary><strong>Develop from a local checkout</strong></summary>

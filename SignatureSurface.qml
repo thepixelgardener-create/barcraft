@@ -30,19 +30,24 @@ Item {
       width: strip.capPx
       height: strip.height
       source: surface.texture
-      // Retro 82 uses the plain graphite cap at both ends.
-      mirror: !!surface.meta && !!surface.meta.mirrorEnd
-      sourceClipRect: mirror ? end.sourceClipRect : Qt.rect(0, 0, surface.cap, Skins.TEXTURE_HEIGHT)
+      sourceClipRect: Qt.rect(0, 0, surface.cap, Skins.TEXTURE_HEIGHT)
       mipmap: true
     }
     Image {
       id: middle
+      readonly property int span: Skins.TEXTURE_WIDTH - surface.cap * 2
+      // A gallery tile squeezes the length far more than the height, and
+      // mipmaps would blur the frame away with it. Loaded at the height it is
+      // drawn, the image needs none.
+      readonly property bool squeezed: height > 0 && width * Skins.TEXTURE_HEIGHT * 2 < height * span
+      readonly property real zoom: squeezed ? Math.min(1, height * Screen.devicePixelRatio / Skins.TEXTURE_HEIGHT) : 1
       x: strip.capPx
       width: Math.max(0, strip.width - strip.capPx * 2)
       height: strip.height
       source: surface.texture
-      sourceClipRect: Qt.rect(surface.cap, 0, Skins.TEXTURE_WIDTH - surface.cap * 2, Skins.TEXTURE_HEIGHT)
-      mipmap: true
+      sourceSize.width: Math.round(Skins.TEXTURE_WIDTH * zoom)
+      sourceClipRect: Qt.rect(surface.cap * zoom, 0, span * zoom, Skins.TEXTURE_HEIGHT * zoom)
+      mipmap: !squeezed
     }
     Image {
       id: end

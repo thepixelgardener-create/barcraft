@@ -20,6 +20,21 @@
 // exchange (coreutils older than 9.5, or a filesystem without
 // RENAME_EXCHANGE) nothing is replaced.
 
+// Who may use a file, ACLs included. Also takes an open one, as
+// /proc/self/fd/N.
+var PERM =
+  "perm() { " +
+  "  pm=$(stat -Lc '%u:%g:%a' -- \"$1\" 2>/dev/null) || return 1; " +
+  "  if command -v getfacl >/dev/null 2>&1; then " +
+  "    pa=$(getfacl --omit-header --numeric -- \"$1\" 2>/dev/null) || return 1; " +
+  "  else " +
+  "    pa=$(ls -ldL -- \"$1\" 2>/dev/null | cut -d' ' -f1); " +
+  "    [ -n \"$pa\" ] || return 1; " +
+  "    case $pa in *+) return 1 ;; esac; " +
+  "  fi; " +
+  "  printf '%s|%s\\n' \"$pm\" \"$pa\"; " +
+  "}; "
+
 // Shell helpers the scripts below start with:
 //   has PATH MD5   PATH is a regular non-symlink file with that MD5.
 //   held PATH      another process has PATH open for writing. Once PATH has
@@ -57,17 +72,7 @@ var FILE_GUARDS =
   "  done; " +
   "  return 1; " +
   "}; " +
-  "perm() { " +
-  "  pm=$(stat -c '%u:%g:%a' -- \"$1\" 2>/dev/null) || return 1; " +
-  "  if command -v getfacl >/dev/null 2>&1; then " +
-  "    pa=$(getfacl --omit-header --numeric -- \"$1\" 2>/dev/null) || return 1; " +
-  "  else " +
-  "    pa=$(ls -ld -- \"$1\" 2>/dev/null | cut -d' ' -f1); " +
-  "    [ -n \"$pa\" ] || return 1; " +
-  "    case $pa in *+) return 1 ;; esac; " +
-  "  fi; " +
-  "  printf '%s|%s\\n' \"$pm\" \"$pa\"; " +
-  "}; " +
+  PERM +
   "copy_meta() { " +
   "  cp --attributes-only --preserve=mode -- \"$1\" \"$2\" 2>/dev/null || return 1; " +
   "  og=$(stat -c '%g' -- \"$1\" 2>/dev/null) || return 1; " +
@@ -124,16 +129,17 @@ var FILE_GUARDS =
 //   0 written (and old removed if requested)
 //   1 failed (or rolled back when old could not be removed)
 //   2 target already exists (noClobber)
-//   3 target or old file changed on disk since it was read (expect mismatch),
-//     is open for writing elsewhere, or was replaced again right after
-//     Barcraft's write; the other program's version is left in place
+//   3 target or old file changed on disk since it was read (expect or
+//     expect_perm mismatch), is open for writing elsewhere, or was replaced
+//     again right after Barcraft's write; the other program's version is left
+//     in place
 //   4 target written, old file could not be removed and rollback failed
 //   5 other programs' saves raced Barcraft's swap or removal so that two
 //     versions exist, or one could not go back in place; the newest stays at
 //     the path and the other is kept beside it as .barcraft.XXXXXX
 //   6 atomic exchange unavailable; nothing was written
 var WRITE_FILE_SCRIPT =
-  "dest=$1; want=$2; noclobber=$3; mkexec=$4; old=$5; expect=$6; expect_old=$7; " +
+  "dest=$1; want=$2; noclobber=$3; mkexec=$4; old=$5; expect=$6; expect_old=$7; expect_perm=$8; " +
   FILE_GUARDS +
   "swap() { mv -f --exchange -T -- \"$tmp\" \"$dest\" 2>/dev/null; }; " +
   // Undoes a noClobber write whose old file can't go, removing the new file
@@ -160,8 +166,9 @@ var WRITE_FILE_SCRIPT =
   "mkdir -p -- \"$dir\" || exit 1; " +
   "tmp=$(mktemp \"$dir/.barcraft.XXXXXX\") || exit 1; " +
   "trap 'rm -f -- \"$tmp\"' EXIT; " +
-  "cat > \"$tmp\" || exit 1; " +
-  "[ \"$(md5 < \"$tmp\")\" = \"$want\" ] || exit 1; " +
+  // Descriptor 5 stays this very file. The name can come to mean a new one that
+  // everybody can read, when another program tidies up the folder meanwhile.
+  "{ command exec 5<\"$tmp\"; } 2>/dev/null || exit 1; " +
   "orig_perm=; old_perm=; " +
   "if [ ! -L \"$dest\" ] && [ -f \"$dest\" ]; then " +
   "  copy_meta \"$dest\" \"$tmp\" || exit 1; " +
@@ -173,7 +180,12 @@ var WRITE_FILE_SCRIPT =
   "  old_perm=$(perm \"$old\") || exit 1; " +
   "else m=$(umask); chmod \"$(printf '%o' $(( 0666 & ~m )))\" -- \"$tmp\" || exit 1; fi; " +
   "if [ \"$mkexec\" = 1 ] && [ -z \"$orig_perm\" ]; then chmod 0755 -- \"$tmp\" || exit 1; fi; " +
-  "tmp_perm=$(perm \"$tmp\") || exit 1; " +
+  "tmp_perm=$(perm /proc/self/fd/5) || exit 1; " +
+  // The text goes in last, and only if just the right people can read it there,
+  // wherever the permissions came from.
+  "[ -z \"$expect_perm\" ] || [ \"$tmp_perm\" = \"$expect_perm\" ] || exit 3; " +
+  "cat > /proc/self/fd/5 || exit 1; " +
+  "[ \"$tmp\" -ef /proc/self/fd/5 ] && [ \"$(md5 <&5)\" = \"$want\" ] || exit 1; " +
   "if [ \"$expect\" = missing ]; then ln -T -- \"$tmp\" \"$dest\" 2>/dev/null || exit 3; " +
   "elif [ \"$noclobber\" = 1 ]; then ln -T -- \"$tmp\" \"$dest\" 2>/dev/null || exit 2; " +
   "elif [ -n \"$expect\" ]; then " +
@@ -753,6 +765,201 @@ function menuEdit(text, entries) {
   return head + block.join("\n") + "\n" + body.slice(close)
 }
 
+// Linux takes at most 128 KiB per argument, and UTF-8 up to 4 bytes per
+// character.
+var MAX_ARGUMENT_TEXT = 32000
+
+// ---------------------------------------------------------------------------
+// Changing Omarchy's background
+
+// omarchy-bar reads shell.json, changes it and writes all of it back, and the
+// shell saves Barcraft's settings to the same file on a thread of its own. A
+// save still on its way would get lost between the two, so this waits until the
+// file holds it, for about a second at most.
+// $1 shell.json, $2 Barcraft's last save (bar.barcraft), or empty, $3 the
+// background.
+var BACKGROUND_SCRIPT =
+  "tries=0; " +
+  "while [ -n \"$2\" ] && [ \"$tries\" -lt 20 ]; do " +
+  "  jq -e --argjson saved \"$2\" '.bar.barcraft == $saved' \"$1\" >/dev/null 2>&1 && break; " +
+  "  tries=$((tries + 1)); sleep 0.05; " +
+  "done; " +
+  "exec omarchy-bar background \"$3\""
+
+function backgroundCommand(configPath, saved, background) {
+  return ["sh", "-c", BACKGROUND_SCRIPT, "sh", configPath, saved.length > MAX_ARGUMENT_TEXT ? "" : saved, background]
+}
+
+// ---------------------------------------------------------------------------
+// When the bar goes: putting back Omarchy's look, or shell.json
+
+// The bar a shell.json names, or "" for a text that is empty, cut short or no
+// config at all.
+function barIn(text) {
+  var config = null
+  try { config = JSON.parse(text) } catch (e) {}
+  if (!config || typeof config !== "object" || Array.isArray(config)) return ""
+  var bar = config.bar || {}
+  return typeof bar === "object" ? String(bar.id || "omarchy.bar") : ""
+}
+
+// Which file an open descriptor is: a path can lead to another one a moment
+// later, and a new file can get the number of one that is gone.
+var FILE_ID = "file_id() { stat -Lc '%d:%i:%w' \"/proc/self/fd/$1\" 2>/dev/null; }; "
+
+// Reads shell.json for readSettings: which file it is, who may use it, an empty
+// line, and its text.
+function readCommand(path) {
+  return ["sh", "-c", FILE_ID + PERM + "exec 2>/dev/null 3<\"$1\"; file_id 3 && perm /proc/self/fd/3 && echo && cat <&3", "sh", path]
+}
+
+// What readCommand printed, as { file, perm, text }, or null when that names
+// another bar or none.
+function readSettings(output, id) {
+  var head = output.split("\n\n", 1)[0]
+  var text = output.slice(head.length + 2)
+  var end = head.indexOf("\n")
+  return barIn(text) === id ? { file: head.slice(0, end), perm: head.slice(end + 1), text: text } : null
+}
+
+// What to keep of shell.json when the bar goes, in the form of readSettings.
+// `now` is what the file holds at that moment, or null without the file, and
+// `last` what readSettings last returned. Nothing when the file names another bar
+// or is gone, because then somebody wanted that, and no more than a process can
+// be given.
+function settingsToKeep(now, last, id) {
+  var bar = now === null ? "omarchy.bar" : barIn(now)
+  var kept = last && (bar === id || bar === "") && last.text.length <= MAX_ARGUMENT_TEXT
+  return kept ? last : { file: "", perm: "", text: "" }
+}
+
+// The bar goes for one of three reasons, and shell.json tells within a few
+// seconds which one:
+//
+// - Another bar takes over. Barcraft's changes to Omarchy last as long as
+//   Barcraft is the bar: its blur, icon sizes, menu entries and update hook go
+//   when it does, and come back with it (SkinEngine's settleTimer).
+// - The shell restarts, or a program that saves shell.json in place emptied it
+//   for a moment. It names Barcraft, now or soon, and Barcraft comes back.
+// - The same, but Omarchy's defaults replace the file. While it is empty, the
+//   shell shows its own bar with its defaults, and saves all of them as soon as
+//   the world clock there writes down its first cities (omarchy#12990). That
+//   takes every setting of the user's along, so shell.json goes back to what it
+//   was.
+//
+// Runs detached, because by then the bar is gone, and so is the plugin folder
+// when Barcraft is being removed.
+// $1 shell.json, $2 the file that BARCRAFT_KEEP is from, $3 who may use that,
+// $4 Barcraft's id, $5 its folder, $6 the background from before Barcraft's blur,
+// or empty, $7 WRITE_FILE_SCRIPT, $8 REMOVE_IF_UNCHANGED_SCRIPT. Then for each
+// file with lines of Barcraft's: its path, its MD5, and the MD5 and text without
+// them, both empty when nothing else is left and the file goes.
+// BARCRAFT_KEEP is the text of shell.json to keep, or empty. Widgets can have
+// passwords in there, and other users can read a command line.
+var LEAVE_SCRIPT =
+  "config=$1; mine=$2; access=$3; id=$4; folder=$5; before=$6; write=$7; remove=$8; shift 8; " +
+  "keep=$BARCRAFT_KEEP; unset BARCRAFT_KEEP; " +
+  // When the bar goes again before this is over, the script started then takes
+  // over: it knows what shell.json said last. Its stamp stays when it is done, or
+  // one that was held up meanwhile would take itself for the newest.
+  "stamp=${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/barcraft-leaving}; " +
+  "{ [ -n \"$stamp\" ] && echo $$ >\"$stamp\"; } 2>/dev/null || stamp=; " +
+  "is_newest() { [ -z \"$stamp\" ] || { read -r pid <\"$stamp\" && [ \"$pid\" = $$ ]; } 2>/dev/null; }; " +
+  // The text of an open file, and the bar it names, if any. The dot keeps the
+  // line breaks at the end.
+  "read_text() { " +
+  "  text=$(cat \"/proc/self/fd/$1\"; echo .); text=${text%.}; " +
+  "  bar=$(printf %s \"$text\" | jq -r '.bar.id // \"\" | if . == \"\" then \"omarchy.bar\" else . end' 2>/dev/null); " +
+  "}; " +
+  FILE_ID + PERM +
+  // Keeps the text of an open file, as long as it is clear who may use it.
+  "remember() { keep=; access=$(perm \"/proc/self/fd/$1\") && keep=$text; }; " +
+  // Opens shell.json, wherever it really is, as descriptor 4. One that is gone
+  // counts as an empty one.
+  "look() { " +
+  "  at=$(readlink -f \"$config\"); " +
+  "  { [ -f \"$at\" ] && command exec 4<\"$at\"; } 2>/dev/null || exec 4</dev/null; " +
+  "  file=$(file_id 4); read_text 4; " +
+  "}; " +
+  // Whether Omarchy's defaults replaced the settings by accident: in a new file
+  // at the same place, with nothing added but the world clock's cities. Without
+  // even those they are somebody's reset.
+  "accident() { " +
+  "  [ -e \"$folder\" ] && [ \"$at\" = \"$ours\" ] && [ ! \"$at\" -ef /proc/self/fd/3 ] && " +
+  "  printf %s \"$text\" | jq -e --slurpfile defaults \"$OMARCHY_PATH/config/omarchy/shell.json\" '" +
+  "    $defaults[0] as $plain | . != $plain and del(.bar.layout[][] | select(.id? == \"omarchy.elsewhen\") | .cities) == $plain" +
+  "  ' >/dev/null 2>&1; " +
+  "}; " +
+  "md5() { md5sum | cut -d' ' -f1; }; " +
+  "put_back() { " +
+  "  printf %s \"$keep\" | sh -c \"$write\" sh \"$at\" \"$(printf %s \"$keep\" | md5)\" 0 0 '' \"$(printf %s \"$defaults\" | md5)\" '' \"$access\" || return; " +
+  // The settings are in this file now.
+  "  { command exec 3<\"$at\"; } 2>/dev/null; mine=$(file_id 3); " +
+  "  omarchy-shell shell reloadConfig >/dev/null 2>&1; " +
+  "  logger -t barcraft \"Omarchy's defaults had replaced $config while it was being saved. Put it back.\"; " +
+  "}; " +
+  "tries=0; ours=; " +
+  "while :; do " +
+  "  look; next=wait; " +
+  "  if [ -z \"$bar\" ] || [ \"$bar\" = \"$id\" ]; then " +
+  // The settings, or a program on its way to saving them. The ones from before
+  // are only for the file they were in: somebody can have deleted that, or
+  // pointed a link at another one, in a folder they share.
+  "    [ \"$file\" = \"$mine\" ] || keep=; " +
+  // Omarchy replaces the file rather than writing into it, and what a program
+  // saves after that goes to the old one, which nothing but descriptor 3 reaches.
+  "    mine=$file; ours=$at; exec 3<&4; [ -z \"$bar\" ] || remember 4; " +
+  "  elif accident; then " +
+  "    mine=$file; defaults=$text; read_text 3; " +
+  "    if [ -n \"$bar\" ]; then remember 3; next=put_back; " +
+  // A program gets three seconds to finish. Then the settings from before go
+  // back.
+  "    elif [ \"$tries\" -ge 30 ]; then next=put_back; fi; " +
+  // Settings can hold passwords. They don't go where more people can read them.
+  "    [ $next = wait ] || { [ -n \"$keep\" ] && [ \"$(perm \"$at\")\" = \"$access\" ]; } || next=leave; " +
+  "  else next=leave; fi; " +
+  "  is_newest || exit 0; " +
+  "  case $next in leave) break ;; put_back) put_back ;; esac; " +
+  "  tries=$((tries + 1)); [ \"$tries\" -lt 40 ] || exit 0; " +
+  "  sleep 0.1; " +
+  "done; " +
+  // A background that is no longer glassy was changed since, by the user. So was
+  // a Glassy that the settings no longer have a background from before for.
+  "if [ -n \"$before\" ] && jq -e --arg before \"$before\" '.bar | .background == \"glassy\" and .barcraft.preBlurBackground == $before' \"$config\" >/dev/null 2>&1; then " +
+  "  omarchy-bar background \"$before\" >/dev/null 2>&1 && " +
+  // Forgotten once used, so it can't undo a Glassy the user picks later.
+  "  bash -c '. omarchy-shell-config && commit \"del(.bar.barcraft.preBlurBackground)\"' >/dev/null 2>&1; " +
+  "fi; " +
+  "while [ $# -ge 4 ]; do " +
+  "  if [ -n \"$3\" ]; then printf '%s' \"$4\" | sh -c \"$write\" sh \"$1\" \"$3\" 0 0 '' \"$2\" ''; " +
+  "  else sh -c \"$remove\" sh \"$1\" \"$2\"; fi; " +
+  "  shift 4; " +
+  "done"
+
+// LEAVE_SCRIPT as Quickshell.execDetached takes it. `shellJson` is { path, keep }
+// with settingsToKeep's answer, `plugin` { id, folder }. `files` holds the text
+// of shell.toml (icons), omarchy-menu.jsonc (menu) and the update hook (hook),
+// each as { path, text }. Also started with nothing to keep or to put back, to
+// end one that is still running.
+// A file too long for an argument keeps Barcraft's lines.
+function leaveCommand(shellJson, plugin, preBlurBackground, files, md5, legacyHooks) {
+  var edits = []
+  function leave(file, next) {
+    if (next === null || next === file.text || next.length > MAX_ARGUMENT_TEXT) return
+    var emptied = /^\s*(?:\{\s*\}\s*)?$/.test(next)
+    edits.push(file.path, md5(file.text), emptied ? "" : md5(next), emptied ? "" : next)
+  }
+  if (files.icons.text.indexOf(OWNED_MARKER) >= 0) leave(files.icons, applyBarIconOverrides(files.icons.text, 1))
+  if (files.menu.text.indexOf(MENU_BEGIN) >= 0) leave(files.menu, menuEdit(files.menu.text, null))
+  if (isPristineUpdateHook(files.hook.text, md5, legacyHooks)) leave(files.hook, "")
+  var before = preBlurBackground === "none" || preBlurBackground === "opaque" ? preBlurBackground : ""
+  return {
+    command: ["sh", "-c", LEAVE_SCRIPT, "sh", shellJson.path, shellJson.keep.file, shellJson.keep.perm, plugin.id, plugin.folder,
+      before, WRITE_FILE_SCRIPT, REMOVE_IF_UNCHANGED_SCRIPT].concat(edits),
+    environment: { BARCRAFT_KEEP: shellJson.keep.text }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Strict semver parser and remote manifest version validator for explicit
 // user-initiated Barcraft update checks.
@@ -789,6 +996,7 @@ function parseRemoteManifestVersion(text, expectedId) {
 
 if (typeof module !== "undefined") {
   module.exports = {
+    PERM: PERM,
     WRITE_FILE_SCRIPT: WRITE_FILE_SCRIPT,
     REMOVE_SKIN_FILES_SCRIPT: REMOVE_SKIN_FILES_SCRIPT,
     REMOVE_IF_UNCHANGED_SCRIPT: REMOVE_IF_UNCHANGED_SCRIPT,
@@ -807,6 +1015,12 @@ if (typeof module !== "undefined") {
     applyBarIconOverrides: applyBarIconOverrides,
     applyMenuBlock: applyMenuBlock,
     menuEdit: menuEdit,
+    backgroundCommand: backgroundCommand,
+    barIn: barIn,
+    readCommand: readCommand,
+    readSettings: readSettings,
+    settingsToKeep: settingsToKeep,
+    leaveCommand: leaveCommand,
     parseSemver: parseSemver,
     compareSemver: compareSemver,
     parseRemoteManifestVersion: parseRemoteManifestVersion

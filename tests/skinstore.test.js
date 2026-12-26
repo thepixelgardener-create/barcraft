@@ -16,6 +16,8 @@ const P = Object.assign(
   require(path.join(__dirname, "..", "OmarchyFiles.js")),
   require(path.join(__dirname, "..", "SkinParser.js"))
 )
+const H = require(path.join(__dirname, "..", "SkinHistory.js"))
+const qmlTypes = require("./qml-types.js")
 
 let passed = 0
 function test(name, fn) {
@@ -42,7 +44,8 @@ function runWriteFile(dest, content, opts) {
     o.chmodExec ? "1" : "0",
     String(o.removeAfter || ""),
     String(o.expect || ""),
-    String(o.expectOld || "")
+    String(o.expectOld || ""),
+    String(o.expectPerm || "")
   ], { input: text, encoding: "utf8", env: o.env || process.env })
   return r.status
 }
@@ -164,7 +167,8 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
   const hashes = {}
   const ctx = vm.createContext({
     SkinParser: P,
-    Qt: { md5 },
+    SkinHistory: H,
+    Qt: { md5, callLater: fn => fn() },
     console,
     userSkins: [],
     builtinSkins: P.builtinSkins(),
@@ -180,7 +184,6 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     _renamedSkinIds: {},
     _initialScanDone: true,
     presetsVersion: P.PRESETS_VERSION,
-    _standardRev: 0,
     studioButtonPlaced: true,
     preBlurBackground: "",
     hasCustomDraft: false,
@@ -189,7 +192,13 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
     monitorSkins: {},
     monitorDrafts: {},
     monitorDraftBaseHashes: {},
-    pasteUndoSnapshots: {},
+    barConfig: null,
+    _glassyBack: false,
+    _undoLooks: [],
+    _redoLooks: [],
+    _stepOpen: false,
+    _lastEdit: "",
+    _lastEditAt: 0,
     _editTokens: {},
     _tokenEpoch: 0,
     _legacyWaits: 0,
@@ -282,15 +291,17 @@ function loadEngineHarness(userDir, legacyDir, pendingOps) {
   Object.defineProperty(ctx, "activeSkin", {
     get() { return (ctx.previewSkin && ctx.previewScreen === "") ? ctx.previewSkin : ctx.committedSkin }
   })
+  qmlTypes(ctx, "SkinEngine.qml")
   const fns = [
-    "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft", "_setPasteUndo",
+    "normalizeTarget", "_tokenFor", "_bumpToken", "_setMonitorDraft",
+    "_look", "_remember", "_closeStep", "undo", "redo", "_stepTo", "_wear", "_updateLooks", "_ownGlassy", "currentOmarchyBackground",
     "_draftBaseHashFor", "_setDraftBaseHash", "_captureDraftBaseHash",
     "_rememberSavedSlug", "_forgetSavedSlug",
     "findSkinById", "isUserSkin", "monitorSkinFor", "monitorDraftFor", "hasDraftFor", "committedSkinFor",
     "standardFor", "currentName",
-    "targetBaseId", "isSkinShared", "clearPreview", "clearPasteUndo",
+    "targetBaseId", "isSkinShared", "clearPreview",
     "builtinIdTaken", "slugForName", "skinPath", "replaceUserSkin",
-    "selectSkin", "selectForScreen", "updateField", "resetTarget", "importText", "undoPaste",
+    "selectSkin", "selectForScreen", "updateField", "resetTarget", "importText",
     "exportToml", "copyToml",
     "saveUserSkin", "renameUserSkin", "deleteSnapshotFor", "deleteUserSkin",
     "stateJson", "applyState", "_migrateRenamedIds"
@@ -709,6 +720,23 @@ test("a 0.6 choice of a saved 'Draft' or 'Standard' skin follows its new id", ()
     h.ctx._migrateRenamedIds()
     assert.strictEqual(h.ctx.activeSkinId, "crystal")
     assert.strictEqual(h.getPersists(), 2)
+
+    // 0.99.1 (presetsVersion 2) already had the built-in "crystal", so whoever
+    // chose that keeps it. A saved "nord" was the only one, and stays on too.
+    h.ctx.presetsVersion = 2
+    h.ctx.monitorSkins = { "DP-2": "nord", "HDMI-A-1": "liquid" }
+    h.ctx.monitorDrafts = { "DP-3": Object.assign(P.copySkin(P.builtinSkins()[0]), { id: "nord" }) }
+    h.ctx._renamedSkinIds = { crystal: "crystal-saved", liquid: "liquid-saved", nord: "nord-saved" }
+    h.ctx._migrateRenamedIds()
+    assert.strictEqual(h.ctx.activeSkinId, "crystal")
+    assert.strictEqual(JSON.stringify(h.ctx.monitorSkins), JSON.stringify({ "DP-2": "nord-saved", "HDMI-A-1": "liquid" }))
+    assert.strictEqual(h.ctx.monitorDrafts["DP-3"].id, "nord-saved")
+    assert.strictEqual(h.ctx.presetsVersion, P.PRESETS_VERSION)
+
+    // The built-in Nord, picked after that, stays as well.
+    h.ctx.activeSkinId = "nord"
+    h.ctx._migrateRenamedIds()
+    assert.strictEqual(h.ctx.activeSkinId, "nord")
   } finally {
     cleanupDir(env.root)
   }
@@ -724,6 +752,7 @@ function loadStoreHashes() {
     return m[1]
   }
   const ctx = vm.createContext({ Qt: { md5 }, skinHashes: {}, _hashGen: 0, _hashGenByPath: {}, _scanStartGen: 0 })
+  qmlTypes(ctx, "SkinStore.qml")
   vm.runInContext(["hashForPath", "recordHash", "clearHash", "_touchHash", "_mergeScanHashes"].map(method).join("\n"), ctx)
   return ctx
 }
@@ -902,8 +931,8 @@ test("per-monitor draft blocks external overwrite after rescan, and paste+undo p
     assert.strictEqual(pasteSave.ok, false)
     assert.strictEqual(pasteSave.needsConfirm, true)
 
-    // Undo paste restores the earlier draft (height 44) AND its original base hash.
-    assert.strictEqual(h.ctx.undoPaste("DP-2"), true)
+    // Undo restores the earlier draft (height 44) AND its original base hash.
+    assert.strictEqual(h.ctx.undo(), true)
     assert.strictEqual(h.ctx.committedSkinFor("DP-2").height, 44)
     assert.strictEqual(h.ctx.monitorDraftBaseHashes["DP-2"], md5(initial))
 
@@ -1595,7 +1624,7 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
     assert.ok(m, "missing method " + name + " in SkinEngine.qml")
     return m[1]
   }
-  function runCase({ configBlock = null, mutateOk = true, diskReads = [], activeText = "", migratedText = "", ensureFn = null }) {
+  function runCase({ configBlock = null, mutateOk = true, diskReads = [], activeText = "", migratedText = "", ensureFn = null, early = null }) {
     const commands = []
     let persistedPayload = null
     let readIdx = 0
@@ -1624,9 +1653,12 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
       customSkin: P.defaultSkin(),
       draftBaseHash: "",
       _lastConfigJson: "",
+      _savedJson: "",
+      _backgroundPending: "",
+      _waitingChanges: [],
+      settled: false,
       _tokenEpoch: 0,
       revision: 0,
-      pasteUndoSnapshots: {},
       legacyStateView: { path: "/tmp/barcraft.toml", settled: true, loaded: !!activeText, text: () => activeText || "" },
       legacyMigratedView: { path: "/tmp/barcraft.toml.migrated", settled: true, loaded: !!migratedText, text: () => migratedText || "" },
       loadTimer: { restart() {} },
@@ -1651,16 +1683,17 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
           done(entry.status, entry.text)
         }
       },
-      clearPasteUndo() {},
       findSkinById: id => P.builtinSkins().find(s => s.id === id) || null,
       _migrateRenamedIds() {},
       _rescanIfPinnedMissing() {},
       runCommand: argv => commands.push(argv)
     })
     ctx.engine = ctx
-    for (const fn of ["stateJson", "_studioButtonChanged", "persistState", "applyState", "applyLegacyText", "_startLegacyArchive", "_verifyAndArchiveLegacy", "loadState"]) {
+    qmlTypes(ctx, "SkinEngine.qml")
+    for (const fn of ["stateJson", "_studioButtonChanged", "persistState", "applyState", "applyLegacyText", "_startLegacyArchive", "_verifyAndArchiveLegacy", "applyConfigBlock", "loadState", "whenLoaded"]) {
       vm.runInContext(method(fn), ctx)
     }
+    if (early) ctx.whenLoaded(() => early(ctx))
     ctx.loadState()
     while (pendingRetry) {
       pendingRetry = false
@@ -1668,6 +1701,17 @@ test("legacy barcraft.toml migration verifies shell.json on disk, handles placem
     }
     return { ctx, commands, persistedPayload, getReadCount: () => readIdx }
   }
+
+  // A skin picked before the saved settings are in goes on top of them.
+  const saved = { skin: "islands", followTheme: false, autohideDelay: 900 }
+  const pick = ctx => { assert.strictEqual(ctx.activeSkinId, "islands"); ctx.activeSkinId = "frosted" }
+  const early = runCase({ configBlock: saved, early: pick })
+  assert.strictEqual(early.ctx.activeSkinId, "frosted")
+  assert.strictEqual(early.ctx.prefs.autohideDelay, 900)
+  assert.strictEqual(early.ctx._waitingChanges.length, 0)
+  // Once they are, it is made at once.
+  early.ctx.whenLoaded(() => { early.ctx.activeSkinId = "floating" })
+  assert.strictEqual(early.ctx.activeSkinId, "floating")
 
   // Persistence fails -> must NOT move barcraft.toml.
   const failed = runCase({ mutateOk: false, activeText: "[barcraft]\nactive-skin = \"islands\"\n" })
@@ -1886,6 +1930,70 @@ test("WRITE_FILE_SCRIPT preserves POSIX ACLs and detects permission-only changes
         assert.deepStrictEqual(leftoverTemps(env.userDir), [])
       }
     }
+  } finally {
+    cleanupDir(env.root)
+    fs.rmSync(shim, { recursive: true, force: true })
+  }
+})
+
+test("WRITE_FILE_SCRIPT writes only for the people it is told, and never into a file others can read", () => {
+  const env = makeTempEnv()
+  const shim = fs.mkdtempSync(path.join(os.tmpdir(), "barcraft-perm-shim-"))
+  try {
+    const target = path.join(env.userDir, "private.json")
+    const before = "v1\n"
+    const secret = "s3cret\n"
+    const seen = path.join(shim, "seen")
+    // What is in the temporary file when it gets the permissions of the target,
+    // and who can read it when the text goes in.
+    const [realCp, realCat] = ["cp", "cat"].map(name => spawnSync("sh", ["-c", "command -v " + name], { encoding: "utf8" }).stdout.trim())
+    fs.writeFileSync(path.join(shim, "cp"),
+      "#!/bin/sh\n\"" + realCp + "\" \"$@\"; result=$?\n" +
+      "for last do :; done; stat -c 'opened to %a' -- \"$last\" >> \"" + seen + "\"; \"" + realCat + "\" -- \"$last\" >> \"" + seen + "\"\n" +
+      "exit $result\n", { mode: 0o755 })
+    fs.writeFileSync(path.join(shim, "cat"),
+      "#!/bin/sh\nstat -Lc 'written at %a' /proc/self/fd/3 3>&1 >> \"" + seen + "\"\nexec \"" + realCat + "\" \"$@\"\n", { mode: 0o755 })
+    const whatWasSeen = () => {
+      const text = fs.existsSync(seen) ? fs.readFileSync(seen, "utf8") : ""
+      fs.rmSync(seen, { force: true })
+      return text
+    }
+    const shimmed = Object.assign({}, process.env, { PATH: shim + ":" + process.env.PATH })
+    const permOf = file => {
+      const out = spawnSync("sh", ["-c", P.PERM + "perm \"$1\"", "sh", file], { encoding: "utf8" })
+      assert.strictEqual(out.status, 0)
+      return out.stdout.trim()
+    }
+    fs.writeFileSync(target, before, "utf8")
+    fs.chmodSync(target, 0o600)
+    const mine = permOf(target)
+
+    // Somebody opened the file up since: nothing is written, and the text never
+    // was in a file with these permissions.
+    fs.chmodSync(target, 0o644)
+    assert.strictEqual(runWriteFile(target, secret, { expect: md5(before), expectPerm: mine, env: shimmed }), 3)
+    assert.strictEqual(fs.readFileSync(target, "utf8"), before)
+    assert.strictEqual(fs.statSync(target).mode & 0o777, 0o644)
+    assert.strictEqual(whatWasSeen(), "opened to 644\n")
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
+
+    // The same when the file is gone by then: a new one would be open to all.
+    fs.unlinkSync(target)
+    assert.strictEqual(runWriteFile(target, secret, { expect: md5(before), expectPerm: mine, env: shimmed }), 3)
+    assert.strictEqual(fs.existsSync(target), false)
+    assert.strictEqual(whatWasSeen(), "")
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
+
+    // With the permissions it is told, and without any, it writes.
+    fs.writeFileSync(target, before, "utf8")
+    fs.chmodSync(target, 0o600)
+    assert.strictEqual(runWriteFile(target, secret, { expect: md5(before), expectPerm: mine, env: shimmed }), 0)
+    assert.strictEqual(whatWasSeen(), "opened to 600\nwritten at 600\n")
+    assert.strictEqual(fs.readFileSync(target, "utf8"), secret)
+    assert.strictEqual(permOf(target), mine)
+    fs.chmodSync(target, 0o644)
+    assert.strictEqual(runWriteFile(target, before, { expect: md5(secret) }), 0)
+    assert.strictEqual(fs.statSync(target).mode & 0o777, 0o644)
   } finally {
     cleanupDir(env.root)
     fs.rmSync(shim, { recursive: true, force: true })

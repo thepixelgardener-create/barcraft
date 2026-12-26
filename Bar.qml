@@ -266,7 +266,10 @@ Item {
 
   Component {
     id: pluginBarApiComponent
-    PluginBarApi { }
+    PluginBarApi {
+      // Barcraft: panels ask for it, to keep clear of a floating bar.
+      function barSizeFor(screenName) { return root.barSizeFor(screenName) }
+    }
   }
 
   function publicLayoutConfig() {
@@ -782,6 +785,23 @@ Item {
     if (activePopout === owner) activePopout = null
   }
 
+  function closePopouts() {
+    var popouts = activePopout ? [activePopout] : []
+    for (var i = 0; i < widgetHosts.length; i++) {
+      var host = widgetHosts[i]
+      var widget = host && host.activeItem
+      if (widget && widget.opened === true && popouts.indexOf(widget) === -1) popouts.push(widget)
+    }
+    for (var j = 0; j < popouts.length; j++) {
+      var popout = popouts[j]
+      try {
+        if (popout && typeof popout.close === "function") popout.close()
+      } catch (error) {
+        console.warn("bar popout close() threw:", error)
+      }
+    }
+  }
+
   // Barcraft: engine, first-run Studio button placement, and `barcraft` IPC.
   BarcraftHost {
     id: barcraftHost
@@ -789,10 +809,9 @@ Item {
     barConfig: root.barConfig
     manifest: root.manifest
     omarchyPath: root.omarchyPath
-    glassy: root.glassy
-    transparent: root.transparent
     vertical: root.vertical
     findPanelWidgetFn: function(id) { return root.findPanelWidget(id) }
+    widgetHosts: root.widgetHosts
   }
   readonly property var skin: barcraftHost.engine
   // The engine by a name no SkinLook property shadows.
@@ -899,7 +918,8 @@ Item {
     if (look !== "none") glassy = look === "glassy"
     if (look !== glassSyncedLook) {
       glassSyncedLook = look
-      Util.execDetached("omarchy-bar sync-glass")
+      // omarchy-bar turns the blur on or off itself, and two at once can fail.
+      if (!skin.changingBackground) Util.execDetached("omarchy-bar sync-glass")
     }
 
     // Each widget keeps its key while it stays in the layout, wherever it
@@ -1056,6 +1076,13 @@ Item {
     }
     item.open()
     return true
+  }
+
+  // Whether summonBarWidget would open something worth seeing. A panel whose
+  // hardware can be missing says so with panelAvailable.
+  function canSummonBarWidget(pluginId) {
+    var item = findPanelWidget(pluginId)
+    return !!item && item.panelAvailable !== false
   }
 
   function hideBarWidget(pluginId) {
@@ -1581,18 +1608,23 @@ Item {
   // mist surfaces or run omarchy-bar-text-color behind active Barcraft skins.
   readonly property bool standardClearActive: requestedTransparent && skin.standard
   onStandardClearActiveChanged: {
-    if (standardClearActive) scheduleTransparentForegroundRefresh()
-    else {
+    if (!standardClearActive) {
       barMist = false
       useTransparentForeground = false
       transparentForegroundTimer.stop()
       widgetSpansTimer.stop()
     }
+    scheduleTransparentForegroundRefresh()
   }
 
   function scheduleTransparentForegroundRefresh() {
     if (!standardClearActive) {
       transparentForeground = themeForeground
+      // Under a skin there is no color to wait for: the bar goes clear at once.
+      if (requestedTransparent && !skin.standard) {
+        glassy = false
+        transparent = true
+      }
       return
     }
     transparentForegroundTimer.restart()
@@ -1916,6 +1948,7 @@ Item {
         required property var modelData
 
         screen: modelData
+        screenStandard: root.barcraft.standardFor(modelData.name)
       }
     }
   }
@@ -1987,7 +2020,8 @@ Item {
     id: mistWindow
 
     readonly property int depth: root.mistDepthFor(screen)
-    readonly property bool screenStandard: root.barcraft.standardFor(screen ? screen.name : "")
+    // Handed in: `screen` changes as the window shows, which this decides.
+    property bool screenStandard: false
 
     visible: root.requestedTransparent && screenStandard && !root.barHidden
     color: "transparent"
@@ -2040,7 +2074,7 @@ Item {
       id: pskin
       skin: root.barcraft.skinForScreen(barWindow.screen ? barWindow.screen.name : "")
       paletteMap: root.barcraft.themeColors
-      barGlassy: root.glassy
+      barGlassy: pskin.standard ? root.glassy : root.barcraft.ownBackground === "glassy"
       standard: root.barcraft.standardFor(barWindow.screen ? barWindow.screen.name : "")
       vertical: root.vertical
       position: root.position
@@ -3467,6 +3501,10 @@ Item {
     readonly property bool qmlCustom: customType === "qml"
     readonly property bool commandCustom: customType === "command"
     readonly property bool registered: registryComponent !== null
+    // Barcraft: Omarchy lists the widget but handed over no component for it.
+    readonly property bool componentMissing: placed && !customType && !registered
+      && !!root.barWidgetRegistry.widgets[root.canonicalWidgetId(moduleName)]
+    onComponentMissingChanged: barcraftHost.checkWidgets()
     readonly property var activeItem: {
       if (registered) return registryLoader.item
       if (qmlCustom) return qmlLoader.item
@@ -3778,7 +3816,8 @@ Item {
 
         visible: opacity > 0
         opacity: slot.panelOpen && !slot.dragSource ? 0.9 : 0
-        color: Commons.Color.accent
+        // Barcraft: on a bar in the accent color, the skin's ink.
+        color: slot.window && slot.window.barLook ? slot.window.barLook.markColor : Commons.Color.accent
         radius: Math.min(width, height) / 2
         width: root.vertical ? Style.space(2) : slot.panelIndicatorExtent
         height: root.vertical ? slot.panelIndicatorExtent : Style.space(2)

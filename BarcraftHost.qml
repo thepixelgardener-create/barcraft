@@ -18,11 +18,11 @@ Item {
   property var barConfig: null
   property var manifest: null
   property string omarchyPath: "/usr/share/omarchy"
-  property bool glassy: false
-  property bool transparent: false
   property bool vertical: false
   // Callback: (pluginId) => panel widget item or null.
   property var findPanelWidgetFn: null
+  // The bar's widgets, for WidgetRepair.
+  property alias widgetHosts: repair.hosts
 
   readonly property alias engine: skin
   // Bumped to peek an auto-hidden bar out on every screen for a moment.
@@ -107,10 +107,78 @@ Item {
     return false
   }
 
+  // Every widget on the bar once, for the doctor report.
+  function widgetRows() {
+    var rows = []
+    var seen = {}
+    for (var i = 0; i < repair.hosts.length; i++) {
+      var widget = repair.hosts[i]
+      if (!widget || !widget.placed || seen[widget.moduleName]) continue
+      seen[widget.moduleName] = true
+      rows.push({
+        id: widget.moduleName,
+        loaded: widget.registered || widget.customType !== "",
+        unreachable: host.unreachableService(widget)
+      })
+    }
+    return rows
+  }
+
+  // The service a widget asks its bar for and doesn't get, or "". Asked of
+  // Omarchy each time, so the answer changes with it.
+  function unreachableService(widget) {
+    var item = widget.registered ? widget.activeItem : null
+    if (!item) return ""
+    if (widget.firstParty) {
+      var service = BarcraftLayout.panelService(widget.moduleName)
+      if (!service || item.batteryPresent === false || !host.shell) return ""
+      return host.shell.firstPartyServiceFor(service) ? "" : service
+    }
+    var api = item.bar ? item.bar.shell : null
+    if (!api || typeof api.serviceFor !== "function" || api.serviceFor(widget.moduleName)) return ""
+    return host.bringsService(widget.registryMetadata) ? widget.moduleName : ""
+  }
+
+  function bringsService(metadata) {
+    if (!metadata || !metadata.sourceDir) return false
+    widgetManifestFile.path = metadata.sourceDir + "/manifest.json"
+    widgetManifestFile.reload()
+    try {
+      var kinds = JSON.parse(widgetManifestFile.text()).kinds
+      return Array.isArray(kinds) && kinds.indexOf("service") !== -1
+    } catch (e) {
+      return false
+    }
+  }
+
+  FileView {
+    id: widgetManifestFile
+    preload: false
+    blockAllReads: true
+    watchChanges: false
+    printErrors: false
+  }
+
+  function announced() {
+    skin.announce()
+    return skin.currentName()
+  }
+
+  // A command's change. An unknown skin changes nothing.
+  function change(edit) {
+    skin.whenLoaded(function() { if (edit() !== false) skin.announce() })
+  }
+
+  // Called by a widget whose component went missing or arrived.
+  function checkWidgets() { repair.schedule() }
+
+  WidgetRepair {
+    id: repair
+    rescanFn: function() { skin.runCommand(["omarchy-shell", "-q", "shell", "rescanPlugins"]) }
+  }
+
   SkinEngine {
     id: skin
-    barGlassy: host.glassy
-    barTransparent: host.transparent
     shellApi: host.shell
     barConfig: host.barConfig
     manifest: host.manifest
@@ -124,7 +192,7 @@ Item {
     function ping(): string { return "ok" }
     // The id the bar wears: a skin id, "standard", "theme" or "draft".
     function current(): string { return skin.currentId() }
-    function doctor(): string { return skin.doctor() }
+    function doctor(): string { return skin.doctor(BarcraftLayout.widgetReport(host.widgetRows())) }
     function reveal(): void { host.revealSerial++ }
     // Open the Studio on a tab: skins, colors, layout, effects, behavior.
     function studio(tab: string): void {
@@ -138,11 +206,14 @@ Item {
       return result === "flagged" ? "present" : result
     }
     // Changes made here show their result in Omarchy's OSD.
-    function toggleAutoHide(): void { skin.toggleAutoHide(); skin.announce() }
-    function next(): string { var name = skin.cycleSkin(); skin.announce(); return name }
-    function setSkin(id: string): void { if (skin.selectSkin(id)) skin.announce() }
-    function followTheme(): void { skin.setFollowTheme(true); skin.announce() }
+    function toggleAutoHide(): void { host.change(function() { skin.toggleAutoHide() }) }
+    function next(): string { var name = ""; host.change(function() { name = skin.cycleSkin() }); return name }
+    function setSkin(id: string): void { host.change(function() { return skin.selectSkin(id) }) }
+    function followTheme(): void { host.change(function() { skin.setFollowTheme(true) }) }
+    // Back to before the last change to a skin, and forward again.
+    function undo(): string { return skin.undo() ? host.announced() : "nothing to undo" }
+    function redo(): string { return skin.redo() ? host.announced() : "nothing to redo" }
     // Omarchy's own bar look on or off; skins stay for when it goes off.
-    function toggleStandard(): void { skin.setStandard(!skin.standard); skin.announce() }
+    function toggleStandard(): void { host.change(function() { skin.setStandard(!skin.standard) }) }
   }
 }

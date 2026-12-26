@@ -4,9 +4,9 @@ import "kit/Theme"
 import "kit/Theme" as Kit
 import "kit/Ui" as O
 
-// A skin as a compact tile on the kit's cursor surface: its thumbnail and
-// name, the description a tooltip; hovering or moving the keyboard cursor
-// previews it live on the bar.
+// A skin as a picture of its bar, on the kit's cursor surface. While the pointer
+// or the keyboard cursor is on the tile, the bar makes room for its name below,
+// and the skin shows live on the real bar. The description is a tooltip.
 Item {
   id: card
 
@@ -32,13 +32,14 @@ Item {
   readonly property bool hot: cardHover.hovered || navFocused
   readonly property bool renaming: !!studio && studio.renamingId === cardId && userSkin
   readonly property bool confirmingDelete: !!studio && studio.confirmDeleteId === cardId
+  readonly property bool named: hot || renaming || confirmingDelete
 
   signal adjust(int direction)
   signal activate()
   signal remove()
   signal textKey(string text)
 
-  height: Style.space(52)
+  height: picture.height + picture.anchors.margins * 2
 
   Component.onCompleted: if (studio) studio.registerNav(card)
   Component.onDestruction: {
@@ -79,23 +80,39 @@ Item {
     }
   }
 
-  Column {
-    anchors.fill: parent
-    anchors.margins: Style.space(6)
-    spacing: Style.space(5)
+  SkinThumbnail {
+    id: picture
+    anchors.left: parent.left
+    anchors.right: parent.right
+    anchors.top: parent.top
+    anchors.margins: Style.space(3)
+    height: Style.space(16) + label.height
+    room: card.named ? height - label.height : height
+    skin: card.skinData
+    standard: card.standardTile
+    barTransparent: !!(card.studio && card.studio.engine) && card.studio.engine.ownBackground === "none"
+    barGlassy: !!(card.studio && card.studio.engine) && card.studio.engine.ownBackground === "glassy"
+    paletteMap: card.studio ? card.studio.palette : ({})
+  }
 
-    SkinThumbnail {
-      width: parent.width
-      height: Style.space(22)
-      skin: card.skinData
-      standard: card.standardTile
-      barTransparent: !!(card.studio && card.studio.engine && card.studio.engine.barTransparent)
-      barGlassy: !!(card.studio && card.studio.engine && card.studio.engine.barGlassy)
-      paletteMap: card.studio ? card.studio.palette : ({})
-    }
+  Rectangle {
+    id: label
+    readonly property real corner: Math.max(0, Style.cornerRadius - 2)
+    anchors.left: picture.left
+    anchors.right: picture.right
+    anchors.bottom: picture.bottom
+    height: Math.ceil(Style.font.caption * 1.4)
+    visible: card.named
+    opacity: visible ? 1 : 0
+    Behavior on opacity { NumberAnimation { duration: Style.duration(140) } }
+    color: Kit.Color.popups.background
+    bottomLeftRadius: corner
+    bottomRightRadius: corner
 
     RowLayout {
-      width: parent.width
+      anchors.fill: parent
+      anchors.leftMargin: Style.space(3)
+      anchors.rightMargin: Style.space(3)
       spacing: Style.space(4)
 
       Text {
@@ -170,6 +187,16 @@ Item {
         onTriggered: if (card.studio) card.studio.requestDelete(card.cardId, card.title)
       }
     }
+  }
+
+  // The chosen skin, also while no name shows.
+  Rectangle {
+    anchors.fill: parent
+    visible: card.chosen
+    color: "transparent"
+    radius: Style.cornerRadius
+    border.width: Style.space(2)
+    border.color: Kit.Color.accent
   }
 
   O.PanelToolTip {

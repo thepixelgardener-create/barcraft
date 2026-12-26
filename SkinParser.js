@@ -23,8 +23,8 @@ var TEXTURE_ART_META = dict({
     description: "A black hole with a glowing amber disk on a deep black strip"
   },
   "retro-82": {
-    name: "Retro 82", ink: "#f2ede4", cap: 75, left: 8, right: 8, mirrorEnd: true,
-    description: "Charcoal with a softly beveled graphite frame"
+    name: "Retro 82", ink: "#f2ede4", cap: 45, left: 31, right: 31, startMark: "reel", endMark: "reel",
+    description: "A navy cassette with its tape running between two reels"
   },
   "hackerman": {
     name: "Hackerman", ink: "#e4fbff", cap: 68, left: 32, right: 18, startMark: "prompt", radius: 0,
@@ -73,6 +73,22 @@ var TEXTURE_ART_META = dict({
   "tokyo-night": {
     name: "Tokyo Night", ink: "#c8d6ff", cap: 158, left: 72, right: 72,
     description: "Indigo skyline with a blue and violet neon rim"
+  },
+  "nord": {
+    name: "Nord", ink: "#eceff4", cap: 150, left: 58, right: 60,
+    description: "Northern lights over snowy peaks"
+  },
+  "everforest": {
+    name: "Everforest", ink: "#e6dcc3", cap: 150, left: 54, right: 56,
+    description: "Misty pines around a cabin with its light on"
+  },
+  "catppuccin": {
+    name: "Catppuccin", ink: "#dce2fb", cap: 150, left: 40, right: 38,
+    description: "A cat on dark mocha, with a thread to its ball of yarn"
+  },
+  "rose-pine": {
+    name: "Rose Pine", ink: "#4b4670", cap: 110, left: 48, right: 50,
+    description: "A rose and pine sprigs on cream paper"
   }
 })
 var TEXTURE_ART_IDS = Object.keys(TEXTURE_ART_META)
@@ -117,7 +133,10 @@ var VALID_FILLS = ["solid", "gradient"]
 var VALID_AUTOHIDE_WHEN = ["always", "windows"]
 var RESERVED_SKIN_IDS = ["standard", "draft", "theme", "theme-skin"]
 var SKIN_FORMAT_VERSION = 1
-var PRESETS_VERSION = 2
+// Goes up with every new built-in skin, which is then listed here. A saved skin
+// of the same name moves aside, and whoever wears that one moves along, once.
+var PRESETS_VERSION = 3
+var PRESET_SINCE = { tiles: 3, keycaps: 3, vivid: 3, dusk: 3, nord: 3, everforest: 3, catppuccin: 3, "rose-pine": 3 }
 
 function sanitizeMd5(raw) {
   var s = typeof raw === "string" ? raw.trim().toLowerCase() : ""
@@ -421,6 +440,34 @@ function builtinSkins() {
       height: 30, radius: 20, sectionGap: 12, innerPadding: 14, contrast: 1.38,
       bezel: "glass", bezelStrength: 0.66, blur: true, backgroundAlpha: 0.74,
       border: "subtle", borderAlpha: 0.16, shadow: true, shadowStrength: 0.30
+    }),
+    preset({
+      id: "tiles", name: "Tiles", category: "classic", group: "essentials", mode: "islands",
+      description: "Separate tiles with the border and corners of your windows",
+      sectionGap: 10, innerPadding: 12, backgroundAlpha: 0.98,
+      border: "hyprland", borderAlpha: 1, borderWidth: 2
+    }),
+    preset({
+      id: "keycaps", name: "Keycaps", category: "classic", group: "essentials", mode: "islands",
+      description: "Raised islands like the keys of a keyboard",
+      sectionGap: 10, innerPadding: 12, radius: 7, contrast: 1.1,
+      customBackground: "theme.selection", backgroundAlpha: 1, bezel: "raised", bezelStrength: 0.8,
+      shadow: true, shadowStrength: 0.5, border: "none", borderWidth: 0
+    }),
+    preset({
+      id: "vivid", name: "Vivid", category: "classic", group: "essentials",
+      description: "The whole bar in your theme's accent color",
+      radius: 10, contrast: 1.1,
+      customBackground: "theme.accent", backgroundAlpha: 1, bezel: "glass", bezelStrength: 0.5,
+      shadow: true, shadowStrength: 0.35, border: "none", borderWidth: 0
+    }),
+    preset({
+      id: "dusk", name: "Dusk", category: "classic", group: "essentials",
+      description: "A soft fade through your theme's quiet colors",
+      radius: 12, contrast: 1.1,
+      customBackground: "theme.selection", fill: "gradient", gradientTo: "theme.background",
+      backgroundAlpha: 0.98, bezel: "raised", bezelStrength: 0.35,
+      shadow: true, shadowStrength: 0.4, border: "none", borderWidth: 0
     })
   ].concat(TEXTURE_ART_IDS.map(signaturePreset), [
     // Wild Craft (bespoke procedural still art)
@@ -1529,7 +1576,7 @@ function serializeToml(skin, options) {
   var full = !(options && options.compact)
   var lines = [
     "# Barcraft skin. Save as ~/.config/omarchy/bar/skins/<name>.toml,",
-    "# or ship in a theme as shell.bar-skin.toml (or [bar-skin] in shell.toml).",
+    "# or ship it in a theme as shell.bar-skin.toml, next to colors.toml.",
     "[bar-skin]",
     "format           = " + SKIN_FORMAT_VERSION,
     "name             = " + tomlString(s.name),
@@ -1739,6 +1786,9 @@ function sanitizeBarBackground(value) {
   return (s === "none" || s === "opaque") ? s : ""
 }
 
+// Displays are in alphabetical order, as Omarchy sorts them whenever it changes
+// shell.json. In any other order Barcraft would take its own settings for new
+// ones, and drop what was picked since.
 function stateToJson(activeSkinId, followTheme, draft, prefs, monitors, standard, monitorDrafts, meta) {
   var p = normalizePrefs(prefs)
   var extra = meta && typeof meta === "object" && !Array.isArray(meta) ? meta : {}
@@ -1759,9 +1809,10 @@ function stateToJson(activeSkinId, followTheme, draft, prefs, monitors, standard
   if (isFinite(pv) && pv >= 1) out.presetsVersion = Math.floor(pv)
   var mons = {}
   var any = false
-  for (var screen in (monitors || {})) {
-    var name = sanitizeScreenName(screen)
-    var id = monitors[screen]
+  var screens = Object.keys(monitors || {}).sort()
+  for (var i = 0; i < screens.length; i++) {
+    var name = sanitizeScreenName(screens[i])
+    var id = monitors[screens[i]]
     if (!name || !id) continue
     mons[name] = id === "theme" ? "theme" : slugify(id)
     any = true
@@ -1774,9 +1825,10 @@ function stateToJson(activeSkinId, followTheme, draft, prefs, monitors, standard
   }
   var mDrafts = {}
   var anyDraft = false
-  for (var dScreen in (monitorDrafts || {})) {
-    var dName = sanitizeScreenName(dScreen)
-    var dSkin = monitorDrafts[dScreen]
+  var draftScreens = Object.keys(monitorDrafts || {}).sort()
+  for (var j = 0; j < draftScreens.length; j++) {
+    var dName = sanitizeScreenName(draftScreens[j])
+    var dSkin = monitorDrafts[draftScreens[j]]
     if (!dName || !dSkin || typeof dSkin !== "object") continue
     mDrafts[dName] = skinToJson(dSkin)
     anyDraft = true
@@ -1821,8 +1873,10 @@ function stateFromJson(obj, lookup) {
     standard: parseBool(o.standard, false),
     studioButtonPlaced: parseBool(o.studioButtonPlaced, false),
     preBlurBackground: typeof o.preBlurBackground === "string" ? sanitizeBarBackground(o.preBlurBackground) : "",
+    // Skins saved before 0.99 come without one. So does a new install, which has
+    // no skin saved yet and chooses from all the built-ins there are now.
     presetsVersion: (typeof o.presetsVersion === "number" && isFinite(o.presetsVersion) && o.presetsVersion >= 1)
-      ? Math.floor(o.presetsVersion) : 1,
+      ? Math.floor(o.presetsVersion) : (hasPersistedState(o) ? 1 : PRESETS_VERSION),
     prefs: normalizePrefs(o),
     monitors: {},
     draft: null,
@@ -1914,6 +1968,7 @@ if (typeof module !== "undefined") {
     withArtwork: withArtwork,
     SKIN_FORMAT_VERSION: SKIN_FORMAT_VERSION,
     PRESETS_VERSION: PRESETS_VERSION,
+    PRESET_SINCE: PRESET_SINCE,
     sanitizeMd5: sanitizeMd5,
     sanitizeBarBackground: sanitizeBarBackground,
     isReservedSkinId: isReservedSkinId,

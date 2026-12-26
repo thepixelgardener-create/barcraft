@@ -12,7 +12,8 @@ QtObject {
   property var skin: null
   // key -> "#rrggbb" from the active theme's colors.toml.
   property var paletteMap: ({})
-  // Omarchy's bar background is "glassy" (Hyprland blurs behind the bar).
+  // The user's own choice for Omarchy's bar is "glassy", see-through and
+  // blurred. Not set while it is so for a blurred skin's sake.
   property bool barGlassy: false
   // A surface that shares the main skin's ink (the widgets draw with one
   // foreground for every monitor) sets this and passes it in.
@@ -111,17 +112,18 @@ QtObject {
   readonly property string gradientToHex: resolveRef(gradientTo)
 
   readonly property color resolvedAccent: customAccentHex !== "" ? Qt.color(customAccentHex) : Commons.Color.accent
+  // The line under a widget whose panel is open: Omarchy's accent, unless the
+  // bar has that color itself.
+  readonly property color markColor: !standard && !hasArt && contrastRatio(opaque(surfaceColor), Commons.Color.accent) < 1.5
+    ? effectiveForeground : Commons.Color.accent
 
   // Omarchy's Glassy bar keeps its see-through look for auto-alpha skins that
-  // don't ask for blur; skins with an explicit opacity keep their own alpha so
-  // a blurred monitor never washes out an opaque skin on another display. A
-  // skin that asks for blur stays opaque enough for Hyprland's ignore_alpha
-  // (0.3) to still blur behind it.
+  // don't ask for blur. A skin that does stays opaque enough for Hyprland's
+  // ignore_alpha (0.3) to still blur behind it.
   readonly property real effectiveAlpha: {
     var a = Math.max(0, Math.min(1, backgroundAlpha))
-    if (barGlassy && !blur && alphaAuto) return Math.min(a, 0.35)
-    if (barGlassy && blur) return Math.max(a, 0.32)
-    return a
+    if (blur) return Math.max(a, 0.32)
+    return barGlassy && alphaAuto ? Math.min(a, 0.35) : a
   }
 
   // <1.0 softens toward the middle, >1.0 deepens toward black or white.
