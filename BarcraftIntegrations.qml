@@ -199,21 +199,31 @@ Item {
     return { path: path, text: text, exists: leavingFile.loaded }
   }
 
-  // shell.json as it was when it last named Barcraft. By the time the bar goes,
-  // a program that saves the file in place may have emptied it.
-  property string _lastShellJson: ""
+  // shell.json as it was when it last named Barcraft, as { file, text }. By the
+  // time the bar goes, a program that saves the file in place may have emptied
+  // it, and a link may point at another one.
+  property var _lastShellJson: null
 
   FileView {
     id: shellJsonFile
     path: integrations.isPrimary ? integrations.userShellJsonPath : ""
     watchChanges: true
     printErrors: false
-    onLoaded: {
-      var now = String(text() || "")
-      if (OmarchyFiles.barIn(now) === "thepixelgardener.barcraft") integrations._lastShellJson = now
-    }
+    onLoaded: shellJsonReader.running = true
     // Once it has settled: a change during a read would be missed.
     onFileChanged: shellJsonTimer.restart()
+  }
+
+  Process {
+    id: shellJsonReader
+    command: OmarchyFiles.readCommand(integrations.userShellJsonPath)
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var read = OmarchyFiles.readSettings(text, "thepixelgardener.barcraft")
+        if (read) integrations._lastShellJson = read
+      }
+    }
   }
 
   Timer {

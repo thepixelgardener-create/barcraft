@@ -791,15 +791,31 @@ function barIn(text) {
   return typeof bar === "object" ? String(bar.id || "omarchy.bar") : ""
 }
 
-// The text of shell.json to keep when the bar goes. `now` is what the file holds
-// at that moment, or null without the file, and `last` what it held when it last
-// named Barcraft. An empty file or one cut short is still being saved. "" when
-// the file names another bar or is gone, because then somebody wanted that, and
-// for more than a process can be given.
+// Which file an open descriptor is: a path can lead to another one a moment
+// later, and a new file can get the number of one that is gone.
+var FILE_ID = "file_id() { stat -Lc '%d:%i:%w' \"/proc/self/fd/$1\" 2>/dev/null; }; "
+
+// Reads shell.json for readSettings: which file it is, then its text.
+function readCommand(path) {
+  return ["sh", "-c", FILE_ID + "exec 2>/dev/null 3<\"$1\"; file_id 3 && cat <&3", "sh", path]
+}
+
+// What readCommand printed, as { file, text }, or null when that names another
+// bar or none.
+function readSettings(output, id) {
+  var end = output.indexOf("\n")
+  var text = output.slice(end + 1)
+  return barIn(text) === id ? { file: output.slice(0, end), text: text } : null
+}
+
+// What to keep of shell.json when the bar goes, as { file, text }. `now` is what
+// the file holds at that moment, or null without the file, and `last` what
+// readSettings last returned. Nothing when the file names another bar or is gone,
+// because then somebody wanted that, and no more than a process can be given.
 function settingsToKeep(now, last, id) {
   var bar = now === null ? "omarchy.bar" : barIn(now)
-  var text = bar === id ? now : bar === "" ? last : ""
-  return text.length > MAX_ARGUMENT_TEXT ? "" : text
+  var kept = last && (bar === id || bar === "") && last.text.length <= MAX_ARGUMENT_TEXT
+  return kept ? last : { file: "", text: "" }
 }
 
 // The bar goes for one of three reasons, and shell.json tells within a few
@@ -818,14 +834,15 @@ function settingsToKeep(now, last, id) {
 //
 // Runs detached, because by then the bar is gone, and so is the plugin folder
 // when Barcraft is being removed.
-// $1 shell.json, $2 Barcraft's id, $3 its folder, $4 the background from before
-// Barcraft's blur, or empty, $5 WRITE_FILE_SCRIPT, $6 REMOVE_IF_UNCHANGED_SCRIPT.
-// Then for each file with lines of Barcraft's: its path, its MD5, and the MD5 and
-// text without them, both empty when nothing else is left and the file goes.
+// $1 shell.json, $2 the file that BARCRAFT_KEEP is from, $3 Barcraft's id, $4 its
+// folder, $5 the background from before Barcraft's blur, or empty,
+// $6 WRITE_FILE_SCRIPT, $7 REMOVE_IF_UNCHANGED_SCRIPT. Then for each file with
+// lines of Barcraft's: its path, its MD5, and the MD5 and text without them, both
+// empty when nothing else is left and the file goes.
 // BARCRAFT_KEEP is the text of shell.json to keep, or empty. Widgets can have
 // passwords in there, and other users can read a command line.
 var LEAVE_SCRIPT =
-  "config=$1; id=$2; folder=$3; before=$4; write=$5; remove=$6; shift 6; " +
+  "config=$1; mine=$2; id=$3; folder=$4; before=$5; write=$6; remove=$7; shift 7; " +
   "keep=$BARCRAFT_KEEP; unset BARCRAFT_KEEP; " +
   // When the bar goes again before this is over, the script started then takes
   // over: it knows what shell.json said last. Its stamp stays when it is done, or
@@ -839,12 +856,13 @@ var LEAVE_SCRIPT =
   "  text=$(cat \"/proc/self/fd/$1\"; echo .); text=${text%.}; " +
   "  bar=$(printf %s \"$text\" | jq -r '.bar.id // \"\" | if . == \"\" then \"omarchy.bar\" else . end' 2>/dev/null); " +
   "}; " +
-  // Opens shell.json as descriptor 4. $at is where it really is, or empty when
-  // it is gone.
+  FILE_ID +
+  // Opens shell.json, wherever it really is, as descriptor 4. One that is gone
+  // counts as an empty one.
   "look() { " +
   "  at=$(readlink -f \"$config\"); " +
-  "  { [ -f \"$at\" ] && command exec 4<\"$at\"; } 2>/dev/null || { exec 4</dev/null; at=; }; " +
-  "  read_text 4; " +
+  "  { [ -f \"$at\" ] && command exec 4<\"$at\"; } 2>/dev/null || exec 4</dev/null; " +
+  "  file=$(file_id 4); read_text 4; " +
   "}; " +
   // Whether Omarchy's defaults replaced the settings by accident: in a new file
   // at the same place, with nothing added but the world clock's cities. Without
@@ -859,24 +877,23 @@ var LEAVE_SCRIPT =
   "put_back() { " +
   "  printf %s \"$keep\" | sh -c \"$write\" sh \"$at\" \"$(printf %s \"$keep\" | md5)\" 0 0 '' \"$(printf %s \"$defaults\" | md5)\" '' || return; " +
   // The settings are in this file now.
-  "  { command exec 3<\"$at\"; } 2>/dev/null; " +
+  "  { command exec 3<\"$at\"; } 2>/dev/null; mine=$(file_id 3); " +
   "  omarchy-shell shell reloadConfig >/dev/null 2>&1; " +
   "  logger -t barcraft \"Omarchy's defaults had replaced $config while it was being saved. Put it back.\"; " +
   "}; " +
   "tries=0; ours=; " +
   "while :; do " +
   "  look; next=wait; " +
-  // Somebody deleted the settings, or a program is about to write them anew.
-  "  if [ -z \"$at\" ]; then ours=; keep=; " +
-  "  elif [ -z \"$bar\" ] || [ \"$bar\" = \"$id\" ]; then " +
+  "  if [ -z \"$bar\" ] || [ \"$bar\" = \"$id\" ]; then " +
   // The settings, or a program on its way to saving them. The ones from before
-  // go back only where they were: a link may point at another file by now.
-  "    [ \"$at\" = \"${ours:-$config}\" ] || keep=; " +
+  // are only for the file they were in: somebody can have deleted that, or
+  // pointed a link at another one, in a folder they share.
+  "    [ \"$file\" = \"$mine\" ] || keep=; " +
   // Omarchy replaces the file rather than writing into it, and what a program
   // saves after that goes to the old one, which nothing but descriptor 3 reaches.
-  "    ours=$at; exec 3<&4; [ -z \"$bar\" ] || keep=$text; " +
+  "    mine=$file; ours=$at; exec 3<&4; [ -z \"$bar\" ] || keep=$text; " +
   "  elif accident; then " +
-  "    defaults=$text; read_text 3; " +
+  "    mine=$file; defaults=$text; read_text 3; " +
   "    if [ -n \"$bar\" ]; then keep=$text; next=put_back; " +
   // A program gets three seconds to finish. Then the settings from before go
   // back.
@@ -901,7 +918,7 @@ var LEAVE_SCRIPT =
   "done"
 
 // LEAVE_SCRIPT as Quickshell.execDetached takes it. `shellJson` is { path, keep }
-// with the text from settingsToKeep, `plugin` { id, folder }. `files` holds the text
+// with settingsToKeep's answer, `plugin` { id, folder }. `files` holds the text
 // of shell.toml (icons), omarchy-menu.jsonc (menu) and the update hook (hook),
 // each as { path, text }. Also started with nothing to keep or to put back, to
 // end one that is still running.
@@ -918,8 +935,9 @@ function leaveCommand(shellJson, plugin, preBlurBackground, files, md5, legacyHo
   if (isPristineUpdateHook(files.hook.text, md5, legacyHooks)) leave(files.hook, "")
   var before = preBlurBackground === "none" || preBlurBackground === "opaque" ? preBlurBackground : ""
   return {
-    command: ["sh", "-c", LEAVE_SCRIPT, "sh", shellJson.path, plugin.id, plugin.folder, before, WRITE_FILE_SCRIPT, REMOVE_IF_UNCHANGED_SCRIPT].concat(edits),
-    environment: { BARCRAFT_KEEP: shellJson.keep }
+    command: ["sh", "-c", LEAVE_SCRIPT, "sh", shellJson.path, shellJson.keep.file, plugin.id, plugin.folder,
+      before, WRITE_FILE_SCRIPT, REMOVE_IF_UNCHANGED_SCRIPT].concat(edits),
+    environment: { BARCRAFT_KEEP: shellJson.keep.text }
   }
 }
 
@@ -979,6 +997,8 @@ if (typeof module !== "undefined") {
     menuEdit: menuEdit,
     backgroundCommand: backgroundCommand,
     barIn: barIn,
+    readCommand: readCommand,
+    readSettings: readSettings,
     settingsToKeep: settingsToKeep,
     leaveCommand: leaveCommand,
     parseSemver: parseSemver,
