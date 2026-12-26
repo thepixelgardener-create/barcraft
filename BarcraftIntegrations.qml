@@ -199,9 +199,9 @@ Item {
     return { path: path, text: text, exists: leavingFile.loaded }
   }
 
-  // shell.json as it was when it last named Barcraft, as { file, text }. By the
-  // time the bar goes, a program that saves the file in place may have emptied
-  // it, and a link may point at another one.
+  // shell.json as it was when it last named Barcraft, as readSettings returns it.
+  // By the time the bar goes, a program that saves the file in place may have
+  // emptied it, and a link may point at another one.
   property var _lastShellJson: null
 
   FileView {

@@ -216,15 +216,15 @@ Written 2026-12-25.
 **Do**
 - The script that cleans up after Barcraft's bar also watches `shell.json`. When the defaults replace it, the script puts back what the program saved, or the settings from before if the program never finishes.
 - What somebody wanted stays: another bar, a reset, a deleted file, a link that points elsewhere, an uninstall. The defaults only count as an accident in a new file at the same place, with nothing added but the world clock's cities. No other widget of Omarchy's saves anything unasked.
-- Astra found seven cases that the first versions got wrong: a link pointed at another file or at an empty one, an empty file in place of the link, a newer save, a deletion, a save that names another bar, and a program that moves the file away before it writes it anew. All are fixed, each with a test.
-- Settings can hold passwords, so the ones from before only go back into the very file they were in. Barcraft notes which file that is each time it reads them.
+- Astra found eight cases that the first versions got wrong: a link pointed at another file or at an empty one, an empty file in place of the link, a newer save, a deletion, a save that names another bar, a program that moves the file away before it writes it anew, and a second program that puts a file with other permissions there meanwhile. All are fixed, each with a test.
+- Settings can hold passwords, so the ones from before only go back into the very file they were in, and none go into a file that other people can use. Barcraft notes which file it is, and its permissions, each time it reads them.
 - Known: when two programs save within a tenth of a second and Omarchy's defaults come right behind, the older of the two saves can be the one that comes back.
 
 **Tests**
 - In the real shell, 80 saves on both channels, quick ones and slow ones: nothing lost, and the file put back 41 times. The first version did the same over 290 saves. Before, 6 of 15 slow ones lost everything.
 - The script has its first look 30 ms after the file was emptied, and Omarchy's defaults replace it after 300 ms. With three times as much to do as the processor can take, it is 60 and 600.
 - `tests/leave.test.js` covers each way the bar can go, and `tests/real-shell.sh` a slow save and a reset.
-- The script also ran through 1,500 random sequences of saves, deletions, links and accidents, and ended with the right files each time. The first version got one in four wrong.
+- The script also ran through 1,500 random sequences of saves, deletions, links, changed permissions and accidents, and ended with the right files each time. The first version got one in four wrong.
 
 ### 18. Release
 

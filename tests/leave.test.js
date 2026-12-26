@@ -56,6 +56,7 @@ function setup(t, options) {
   fs.writeFileSync(path.join(bin, "omarchy-shell-config"), "commit() { echo \"commit $1\" >> \"$LOG\"; set -- \"$1\"; " + edit.trim() + "; }\n")
   command("omarchy-shell", "echo \"omarchy-shell $*\" >> \"$LOG\"\n")
   command("logger", "echo \"logger $*\" >> \"$LOG\"\n")
+  for (const [name, body] of Object.entries(o.commands || {})) command(name, body)
   // Waiting takes no time here. steps/3 is what happens during the third wait.
   const steps = file("steps")
   fs.mkdirSync(steps)
@@ -93,12 +94,13 @@ function setup(t, options) {
     // What happens at a wait. Another program saves shell.json the way the shell
     // and most do, as a new file in its place, or into the file that is there.
     at(wait, script) { fs.appendFileSync(path.join(steps, String(wait)), script + "\n") },
-    prepare(text) {
+    prepare(text, mode) {
       const name = file("prepared-" + ++prepared)
       fs.writeFileSync(name, text)
+      if (mode) fs.chmodSync(name, mode)
       return name
     },
-    replaceAt(wait, text) { this.at(wait, "mv '" + this.prepare(text) + "' \"$CONFIG\"") },
+    replaceAt(wait, text, mode) { this.at(wait, "mv '" + this.prepare(text, mode) + "' \"$CONFIG\"") },
     saveInPlaceAt(wait, text) { this.at(wait, "cat '" + this.prepare(text) + "' > \"$CONFIG\"") },
     // The bar goes again: the script for that runs from start to end.
     leaveAt(wait, leaving) {
@@ -107,8 +109,12 @@ function setup(t, options) {
       this.at(wait, "node '" + this.prepare(`require("node:child_process").spawnSync(${JSON.stringify(name)}, ${JSON.stringify(args)},
         { env: Object.assign({}, process.env, ${JSON.stringify(env)}) })`) + "'")
     },
-    // What the bar knows of its settings: which file they are in, and its text.
-    known: (text, place) => ({ file: spawned(O.readCommand(place || configPath)).stdout.split("\n")[0], text }),
+    // What the bar knows of its settings: which file they are in, who may use it,
+    // and its text.
+    known(text) {
+      const [file, ...perm] = spawned(O.readCommand(configPath)).stdout.split("\n\n")[0].split("\n")
+      return { file, perm: perm.join("\n"), text }
+    },
     // `now` is what shell.json holds when the bar goes, null for no file, and
     // `last` what the bar knew, by default nothing.
     command(before, now, last) {
@@ -243,7 +249,7 @@ test("with nothing to put back or to keep, it is over at once", t => {
     hook: { path: env.files.hook.path, text: "" }
   }
   // But it does run: one from a moment ago may still wait, and ends then.
-  env.run(O.leaveCommand({ path: env.configPath, keep: { file: "", text: "" } }, env.plugin, "glassy", files, md5, []))
+  env.run(O.leaveCommand({ path: env.configPath, keep: { file: "", perm: "", text: "" } }, env.plugin, "glassy", files, md5, []))
   assert.deepEqual(env.log(), [])
   assert.equal(env.read(env.configPath), before)
   for (const f of Object.values(env.files)) assert.equal(env.read(f.path), f.text)
@@ -602,18 +608,87 @@ test("settings from before only go back into the file they were in", t => {
   }
 })
 
-test("which file the settings are in is read together with them", t => {
+test("settings come back with the permissions they had", t => {
+  // Omarchy gives the new file those of the one it replaces.
+  const wearing = skin => JSON.stringify({ version: 1, bar: { id: ID, barcraft: { skin } } })
+  for (const mode of [0o600, 0o640, 0o664]) for (const finishes of [false, true]) {
+    const env = setup(t, { rawConfig: wearing("frosted") })
+    fs.chmodSync(env.configPath, mode)
+    const last = env.known(wearing("frosted"))
+    fs.writeFileSync(env.configPath, "")
+    env.at(1, "ln \"$CONFIG\" \"$CONFIG.open\"")
+    env.replaceAt(1, replacement(), mode)
+    if (finishes) env.at(3, "cat '" + env.prepare(wearing("nord")) + "' > \"$CONFIG.open\"")
+    env.run(env.command("none", "", last))
+    assertPutBack(env, wearing(finishes ? "nord" : "frosted"))
+    assert.equal(fs.statSync(env.configPath).mode & 0o777, mode)
+  }
+})
+
+test("and stay out of a file that other people can use", t => {
+  // Between two looks another program puts a new file in place of the one that
+  // is being saved, and Omarchy replaces that one.
+  const secret = skin => JSON.stringify({ version: 1, bar: { id: ID, barcraft: { skin }, layout: { left: [{ id: "x", token: "s3cret" }] } } })
+  const cases = {
+    "everybody can read it": { mine: 0o600, theirs: 0o644 },
+    "its group can read it": { mine: 0o600, theirs: 0o640 },
+    "somebody on an access list can": { mine: 0o640, theirs: 0o640, list: "u:nobody:r--" }
+  }
+  for (const [name, { mine, theirs: mode, list }] of Object.entries(cases)) for (const finishes of [false, true]) {
+    const env = setup(t, { rawConfig: secret("frosted") })
+    fs.chmodSync(env.configPath, mine)
+    const last = env.known(secret("frosted"))
+    fs.writeFileSync(env.configPath, "")
+    const theirs = env.prepare(replacement(), mode)
+    // Not every system has access lists.
+    if (list && spawnSync("setfacl", ["-m", list, theirs]).status !== 0) continue
+    assert.equal(fs.statSync(theirs).mode & 0o777, mode)
+    env.at(2, "mv \"$CONFIG\" \"$CONFIG.open\"; mv '" + theirs + "' \"$CONFIG\"")
+    if (finishes) env.at(4, "cat '" + env.prepare(secret("nord")) + "' > \"$CONFIG.open\"")
+    env.run(env.command("none", "", last))
+    assert.equal(env.read(env.configPath), replacement(), name)
+    assert.deepEqual(env.calls(), [], name)
+    assert.deepEqual(env.leftovers(), [], name)
+    assert.equal(env.read(env.files.icons.path), env.userToml, name)
+  }
+})
+
+test("also of one that opens up just before they are written", t => {
+  const env = setup(t, { bar: { id: ID }, commands: { md5sum: "chmod 644 \"$CONFIG\"\nPATH=${PATH#*:} exec md5sum \"$@\"\n" } })
+  fs.chmodSync(env.configPath, 0o600)
+  env.replaceAt(2, replacement(), 0o600)
+  env.run(env.command())
+  assert.equal(env.read(env.configPath), replacement())
+  assert.equal(fs.statSync(env.configPath).mode & 0o777, 0o644)
+  assert.deepEqual(env.calls(), [])
+  assert.deepEqual(env.leftovers(), [])
+  assert.equal(env.read(env.files.icons.path), env.userToml)
+})
+
+test("settings stay where they are when nobody can tell who may read them", t => {
+  const env = setup(t, { bar: { id: ID }, commands: { getfacl: "exit 1\n" } })
+  env.replaceAt(2, replacement())
+  env.run(env.command())
+  assert.equal(env.read(env.configPath), replacement())
+  // And nobody tries for four seconds.
+  assert.deepEqual(env.log(), ["sleep", "sleep"])
+})
+
+test("which file the settings are in, and who may use it, is read together with them", t => {
   const ours = JSON.stringify({ version: 1, bar: { id: ID, odd: "ü\n" } }) + "\n\n"
   const env = setup(t, { rawConfig: ours })
   const read = place => O.readSettings(spawned(O.readCommand(place)).stdout, ID)
   const first = read(env.configPath)
   assert.equal(first.text, ours)
   assert.match(first.file, /^\d+:\d+:/)
+  assert.match(first.perm, /^\d+:\d+:\d+\|./)
   // The same through a link, and another one for a new file with the same text.
   fs.symlinkSync(env.configPath, env.configPath + ".link")
   assert.deepEqual(read(env.configPath + ".link"), first)
   fs.writeFileSync(env.configPath, ours)
   assert.deepEqual(read(env.configPath), first)
+  fs.chmodSync(env.configPath, 0o600)
+  assert.match(read(env.configPath).perm, /^\d+:\d+:600\|/)
   fs.unlinkSync(env.configPath)
   assert.equal(read(env.configPath), null)
   fs.writeFileSync(env.configPath, ours)
@@ -681,8 +756,8 @@ test("the settings are on no command line, where other users could read them", t
 
 test("which settings are kept depends on what shell.json says when the bar goes", () => {
   const named = id => JSON.stringify({ version: 1, bar: { id } })
-  const last = { file: "1:2:3", text: named(ID) }
-  const nothing = { file: "", text: "" }
+  const last = { file: "1:2:3", perm: "x", text: named(ID) }
+  const nothing = { file: "", perm: "", text: "" }
   // They are Barcraft's, or a program is about to save them.
   for (const now of [named(ID), "", "\n", "{ \"bar\": { \"id\"", "[]", "null", "3", "{ \"bar\": 3 }"]) {
     assert.deepEqual(O.settingsToKeep(now, last, ID), last, now)
@@ -692,6 +767,6 @@ test("which settings are kept depends on what shell.json says when the bar goes"
   for (const now of [null, "{}", "{ \"bar\": {} }", named(""), named("omarchy.bar"), named("someone.else")])
     assert.deepEqual(O.settingsToKeep(now, last, ID), nothing, String(now))
   // More than a process can be given.
-  const long = { file: "1:2:3", text: JSON.stringify({ bar: { id: ID, x: "ü".repeat(40000) } }) }
+  const long = { file: "1:2:3", perm: "x", text: JSON.stringify({ bar: { id: ID, x: "ü".repeat(40000) } }) }
   assert.deepEqual(O.settingsToKeep("", long, ID), nothing)
 })

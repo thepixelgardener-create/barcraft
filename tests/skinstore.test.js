@@ -44,7 +44,8 @@ function runWriteFile(dest, content, opts) {
     o.chmodExec ? "1" : "0",
     String(o.removeAfter || ""),
     String(o.expect || ""),
-    String(o.expectOld || "")
+    String(o.expectOld || ""),
+    String(o.expectPerm || "")
   ], { input: text, encoding: "utf8", env: o.env || process.env })
   return r.status
 }
@@ -1929,6 +1930,53 @@ test("WRITE_FILE_SCRIPT preserves POSIX ACLs and detects permission-only changes
         assert.deepStrictEqual(leftoverTemps(env.userDir), [])
       }
     }
+  } finally {
+    cleanupDir(env.root)
+    fs.rmSync(shim, { recursive: true, force: true })
+  }
+})
+
+test("WRITE_FILE_SCRIPT writes only for the people it is told, and never into a file others can read", () => {
+  const env = makeTempEnv()
+  const shim = fs.mkdtempSync(path.join(os.tmpdir(), "barcraft-perm-shim-"))
+  try {
+    const target = path.join(env.userDir, "private.json")
+    const before = "v1\n"
+    const secret = "s3cret\n"
+    const seen = path.join(shim, "seen")
+    // What is in the temporary file each time it gets the permissions of the target.
+    const realCp = spawnSync("sh", ["-c", "command -v cp"], { encoding: "utf8" }).stdout.trim()
+    fs.writeFileSync(path.join(shim, "cp"),
+      "#!/bin/sh\n\"" + realCp + "\" \"$@\"; result=$?\n" +
+      "for last do :; done; stat -c %a -- \"$last\" >> \"" + seen + "\"; cat -- \"$last\" >> \"" + seen + "\"\n" +
+      "exit $result\n", { mode: 0o755 })
+    const shimmed = Object.assign({}, process.env, { PATH: shim + ":" + process.env.PATH })
+    const permOf = file => {
+      const out = spawnSync("sh", ["-c", P.PERM + "perm \"$1\"", "sh", file], { encoding: "utf8" })
+      assert.strictEqual(out.status, 0)
+      return out.stdout.trim()
+    }
+    fs.writeFileSync(target, before, "utf8")
+    fs.chmodSync(target, 0o600)
+    const mine = permOf(target)
+
+    // Somebody opened the file up since: nothing is written, and the text never
+    // was in a file with these permissions.
+    fs.chmodSync(target, 0o644)
+    assert.strictEqual(runWriteFile(target, secret, { expect: md5(before), expectPerm: mine, env: shimmed }), 3)
+    assert.strictEqual(fs.readFileSync(target, "utf8"), before)
+    assert.strictEqual(fs.statSync(target).mode & 0o777, 0o644)
+    assert.strictEqual(fs.readFileSync(seen, "utf8"), "644\n")
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
+
+    // With the permissions it is told, and without any, it writes.
+    fs.chmodSync(target, 0o600)
+    assert.strictEqual(runWriteFile(target, secret, { expect: md5(before), expectPerm: mine }), 0)
+    assert.strictEqual(fs.readFileSync(target, "utf8"), secret)
+    assert.strictEqual(permOf(target), mine)
+    fs.chmodSync(target, 0o644)
+    assert.strictEqual(runWriteFile(target, before, { expect: md5(secret) }), 0)
+    assert.strictEqual(fs.statSync(target).mode & 0o777, 0o644)
   } finally {
     cleanupDir(env.root)
     fs.rmSync(shim, { recursive: true, force: true })

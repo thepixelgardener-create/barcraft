@@ -190,13 +190,15 @@ save_in_place() { cp "$1" "$keep/saving"; : >"$1"; sleep "${2:-0}"; cat "$keep/s
 # A program that takes its time does the same, but writes into the file it
 # opened. While that is empty, Omarchy's own bar can replace it with a
 # shell.json of Omarchy's defaults, and the program's text goes nowhere.
+# The file is private here, and has to stay so.
 saves_slowly() {
   local pause
+  chmod 600 "$config"
   for pause in 0.3 0.5 0.7; do
     jq --arg pause "$pause" '.mine = $pause' "$config" >"$keep/saving"
     { sleep "$pause"; cat "$keep/saving"; } >"$config"
     sleep 2
-    within 4 saved && within 6 shows 1 1 ||
+    within 4 saved && within 6 shows 1 1 && [[ $(stat -c %a "$config") == 600 ]] ||
       { echo "#   empty for $pause s, then: $(jq -c '{mine, bar: .bar.id, skin: .bar.barcraft.skin}' "$config") $missing"; return 1; }
   done
 }

@@ -115,6 +115,7 @@ Barcraft watches `shell.json` for four seconds after its bar goes away. If the d
 
 - `omarchy bar defaults`, `omarchy refresh shell`, switching bars, deleting the file and pointing its link elsewhere all do what they say.
 - If the program never finishes, the settings from before go back only into the file they were in. The defaults stay when a new file has taken its place, or when your settings have more than 32,000 characters.
+- Settings can hold passwords, so they come back with the permissions they had or not at all.
 
 ---
 
