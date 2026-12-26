@@ -1944,12 +1944,20 @@ test("WRITE_FILE_SCRIPT writes only for the people it is told, and never into a 
     const before = "v1\n"
     const secret = "s3cret\n"
     const seen = path.join(shim, "seen")
-    // What is in the temporary file each time it gets the permissions of the target.
-    const realCp = spawnSync("sh", ["-c", "command -v cp"], { encoding: "utf8" }).stdout.trim()
+    // What is in the temporary file when it gets the permissions of the target,
+    // and who can read it when the text goes in.
+    const [realCp, realCat] = ["cp", "cat"].map(name => spawnSync("sh", ["-c", "command -v " + name], { encoding: "utf8" }).stdout.trim())
     fs.writeFileSync(path.join(shim, "cp"),
       "#!/bin/sh\n\"" + realCp + "\" \"$@\"; result=$?\n" +
-      "for last do :; done; stat -c %a -- \"$last\" >> \"" + seen + "\"; cat -- \"$last\" >> \"" + seen + "\"\n" +
+      "for last do :; done; stat -c 'opened to %a' -- \"$last\" >> \"" + seen + "\"; \"" + realCat + "\" -- \"$last\" >> \"" + seen + "\"\n" +
       "exit $result\n", { mode: 0o755 })
+    fs.writeFileSync(path.join(shim, "cat"),
+      "#!/bin/sh\nstat -Lc 'written at %a' /proc/self/fd/3 3>&1 >> \"" + seen + "\"\nexec \"" + realCat + "\" \"$@\"\n", { mode: 0o755 })
+    const whatWasSeen = () => {
+      const text = fs.existsSync(seen) ? fs.readFileSync(seen, "utf8") : ""
+      fs.rmSync(seen, { force: true })
+      return text
+    }
     const shimmed = Object.assign({}, process.env, { PATH: shim + ":" + process.env.PATH })
     const permOf = file => {
       const out = spawnSync("sh", ["-c", P.PERM + "perm \"$1\"", "sh", file], { encoding: "utf8" })
@@ -1966,12 +1974,21 @@ test("WRITE_FILE_SCRIPT writes only for the people it is told, and never into a 
     assert.strictEqual(runWriteFile(target, secret, { expect: md5(before), expectPerm: mine, env: shimmed }), 3)
     assert.strictEqual(fs.readFileSync(target, "utf8"), before)
     assert.strictEqual(fs.statSync(target).mode & 0o777, 0o644)
-    assert.strictEqual(fs.readFileSync(seen, "utf8"), "644\n")
+    assert.strictEqual(whatWasSeen(), "opened to 644\n")
+    assert.deepStrictEqual(leftoverTemps(env.userDir), [])
+
+    // The same when the file is gone by then: a new one would be open to all.
+    fs.unlinkSync(target)
+    assert.strictEqual(runWriteFile(target, secret, { expect: md5(before), expectPerm: mine, env: shimmed }), 3)
+    assert.strictEqual(fs.existsSync(target), false)
+    assert.strictEqual(whatWasSeen(), "")
     assert.deepStrictEqual(leftoverTemps(env.userDir), [])
 
     // With the permissions it is told, and without any, it writes.
+    fs.writeFileSync(target, before, "utf8")
     fs.chmodSync(target, 0o600)
-    assert.strictEqual(runWriteFile(target, secret, { expect: md5(before), expectPerm: mine }), 0)
+    assert.strictEqual(runWriteFile(target, secret, { expect: md5(before), expectPerm: mine, env: shimmed }), 0)
+    assert.strictEqual(whatWasSeen(), "opened to 600\nwritten at 600\n")
     assert.strictEqual(fs.readFileSync(target, "utf8"), secret)
     assert.strictEqual(permOf(target), mine)
     fs.chmodSync(target, 0o644)

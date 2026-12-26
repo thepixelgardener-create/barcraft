@@ -170,7 +170,6 @@ var WRITE_FILE_SCRIPT =
   "if [ ! -L \"$dest\" ] && [ -f \"$dest\" ]; then " +
   "  copy_meta \"$dest\" \"$tmp\" || exit 1; " +
   "  orig_perm=$(perm \"$tmp\") || exit 1; " +
-  "  [ -z \"$expect_perm\" ] || [ \"$orig_perm\" = \"$expect_perm\" ] || exit 3; " +
   "elif [ -n \"$old\" ] && [ \"$old\" != \"$dest\" ] && [ ! -L \"$old\" ] && [ -f \"$old\" ]; then " +
   // Keep $tmp private (0600 from mktemp) until $old is taken aside and verified
   // so a concurrent chmod 0600 on $old can never briefly expose $dest with
@@ -178,10 +177,12 @@ var WRITE_FILE_SCRIPT =
   "  old_perm=$(perm \"$old\") || exit 1; " +
   "else m=$(umask); chmod \"$(printf '%o' $(( 0666 & ~m )))\" -- \"$tmp\" || exit 1; fi; " +
   "if [ \"$mkexec\" = 1 ] && [ -z \"$orig_perm\" ]; then chmod 0755 -- \"$tmp\" || exit 1; fi; " +
-  // Only now that it is settled who can read $tmp.
+  "tmp_perm=$(perm \"$tmp\") || exit 1; " +
+  // The text goes in last, and only if just the right people can read $tmp,
+  // wherever it got its permissions from.
+  "[ -z \"$expect_perm\" ] || [ \"$tmp_perm\" = \"$expect_perm\" ] || exit 3; " +
   "cat > \"$tmp\" || exit 1; " +
   "[ \"$(md5 < \"$tmp\")\" = \"$want\" ] || exit 1; " +
-  "tmp_perm=$(perm \"$tmp\") || exit 1; " +
   "if [ \"$expect\" = missing ]; then ln -T -- \"$tmp\" \"$dest\" 2>/dev/null || exit 3; " +
   "elif [ \"$noclobber\" = 1 ]; then ln -T -- \"$tmp\" \"$dest\" 2>/dev/null || exit 2; " +
   "elif [ -n \"$expect\" ]; then " +
