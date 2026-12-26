@@ -353,6 +353,18 @@ test("a program that takes its time gets what it saved, not what was there befor
   }
 })
 
+test("and so does one that begins as soon as they are back", t => {
+  const env = setup(t, { bar: { id: ID } })
+  const saved = JSON.stringify({ version: 1, bar: { id: ID, barcraft: { skin: "nord" } } })
+  env.replaceAt(1, replacement())
+  // A second name for the file stands for the program that has it open.
+  env.at(2, ": > \"$CONFIG\"; ln \"$CONFIG\" \"$CONFIG.open\"")
+  env.replaceAt(2, replacement())
+  env.at(5, "cat '" + env.prepare(saved) + "' > \"$CONFIG.open\"")
+  env.run(env.command())
+  assertPutBack(env, saved, 2)
+})
+
 test("when it never finishes, the settings from before come back", t => {
   const old = JSON.stringify({ version: 1, bar: { id: ID, barcraft: { skin: "frosted" } } })
   for (const rawConfig of ["", "{ \"version\": 1, \"bar\": { \"id\""]) {
@@ -471,14 +483,32 @@ test("an old shell.json put back by hand stays, even one like the defaults", t =
 test("a shell.json somebody deleted stays with Omarchy's defaults", t => {
   const ours = JSON.stringify({ version: 1, bar: { id: ID, barcraft: {} } })
   // Before the bar went, or while the script for a shell restart still waits.
-  for (const now of [null, ours]) {
+  // An empty new file that nobody writes into is no wish for the old settings.
+  for (const [now, emptied] of [[null, false], [ours, false], [ours, true]]) {
     const env = setup(t, { rawConfig: ours })
     if (now === null) fs.unlinkSync(env.configPath)
     else env.at(1, "rm \"$CONFIG\"")
-    env.replaceAt(2, replacement())
+    if (emptied) env.at(2, ": > \"$CONFIG\"")
+    env.replaceAt(3, replacement())
     env.run(env.command("none", now, ours))
     assert.equal(env.read(env.configPath), replacement())
     assert.equal(env.read(env.files.icons.path), env.userToml)
+  }
+})
+
+test("a program that moves shell.json away and writes it anew keeps its save", t => {
+  // The file can be gone when the bar goes, or at a later look.
+  const wearing = skin => JSON.stringify({ version: 1, bar: { id: ID, barcraft: { skin } } })
+  for (const gone of [0, 1]) {
+    const env = setup(t, { rawConfig: wearing("frosted") })
+    if (gone === 0) fs.renameSync(env.configPath, env.configPath + "~")
+    else env.at(gone, "mv \"$CONFIG\" \"$CONFIG~\"")
+    // A second name for the new file stands for the program that has it open.
+    env.at(gone + 1, ": > \"$CONFIG\"; ln \"$CONFIG\" \"$CONFIG.open\"")
+    env.replaceAt(gone + 2, replacement())
+    env.at(gone + 4, "cat '" + env.prepare(wearing("nord")) + "' > \"$CONFIG.open\"")
+    env.run(env.command("none", gone === 0 ? null : undefined, wearing("frosted")))
+    assertPutBack(env, wearing("nord"), 1, "gone at look " + gone)
   }
 })
 
@@ -518,6 +548,38 @@ test("a link that somebody points elsewhere keeps what is there", t => {
   assert.equal(env.read(ours), before)
   assert.deepEqual(env.calls(), [])
   assert.equal(env.read(env.files.icons.path), env.userToml)
+})
+
+test("settings stay in the file they were in when a link points at an empty one", t => {
+  // Which can be why the bar went, or come later.
+  const ours = JSON.stringify({ version: 1, bar: { id: ID, barcraft: {}, layout: { left: [{ id: "x", token: "s3cret" }] } } })
+  for (const later of [false, true]) {
+    const env = setup(t, { rawConfig: ours })
+    const mine = env.configPath + ".mine"
+    const theirs = env.prepare("")
+    fs.renameSync(env.configPath, mine)
+    fs.symlinkSync(later ? mine : theirs, env.configPath)
+    if (later) env.at(1, "ln -sfn '" + theirs + "' \"$CONFIG\"")
+    env.at(2, "mv '" + env.prepare(replacement()) + "' '" + theirs + "'")
+    env.run(env.command("none", later ? ours : "", ours))
+    assert.equal(env.read(theirs), replacement())
+    assert.equal(env.read(mine), ours)
+    assert.deepEqual(env.calls(), [])
+    assert.equal(env.read(env.files.icons.path), env.userToml)
+  }
+})
+
+test("behind a link, settings seen there come back when a program never finishes", t => {
+  const env = setup(t, { bar: { id: ID } })
+  const before = env.read(env.configPath)
+  const target = env.configPath + ".dotfiles"
+  fs.renameSync(env.configPath, target)
+  fs.symlinkSync(target, env.configPath)
+  env.at(1, ": > '" + target + "'")
+  env.at(2, "mv '" + env.prepare(replacement()) + "' '" + target + "'")
+  env.run(env.command())
+  assert.equal(fs.readlinkSync(env.configPath), target)
+  assertPutBack(env, before)
 })
 
 test("the bar going again leaves the rest to the script started then", t => {

@@ -839,17 +839,18 @@ var LEAVE_SCRIPT =
   "  text=$(cat \"/proc/self/fd/$1\"; echo .); text=${text%.}; " +
   "  bar=$(printf %s \"$text\" | jq -r '.bar.id // \"\" | if . == \"\" then \"omarchy.bar\" else . end' 2>/dev/null); " +
   "}; " +
-  // Opens shell.json as descriptor 4. Without the file, somebody deleted it.
+  // Opens shell.json as descriptor 4. $at is where it really is, or empty when
+  // it is gone.
   "look() { " +
   "  at=$(readlink -f \"$config\"); " +
-  "  { [ -f \"$at\" ] && command exec 4<\"$at\"; } 2>/dev/null || { exec 4</dev/null; wanted=yes; }; " +
+  "  { [ -f \"$at\" ] && command exec 4<\"$at\"; } 2>/dev/null || { exec 4</dev/null; at=; }; " +
   "  read_text 4; " +
   "}; " +
   // Whether Omarchy's defaults replaced the settings by accident: in a new file
   // at the same place, with nothing added but the world clock's cities. Without
   // even those they are somebody's reset.
   "accident() { " +
-  "  [ -z \"$wanted\" ] && [ -e \"$folder\" ] && [ \"$at\" = \"$ours\" ] && [ ! \"$at\" -ef /proc/self/fd/3 ] && " +
+  "  [ -e \"$folder\" ] && [ \"$at\" = \"$ours\" ] && [ ! \"$at\" -ef /proc/self/fd/3 ] && " +
   "  printf %s \"$text\" | jq -e --slurpfile defaults \"$OMARCHY_PATH/config/omarchy/shell.json\" '" +
   "    $defaults[0] as $plain | . != $plain and del(.bar.layout[][] | select(.id? == \"omarchy.elsewhen\") | .cities) == $plain" +
   "  ' >/dev/null 2>&1; " +
@@ -857,17 +858,22 @@ var LEAVE_SCRIPT =
   "md5() { md5sum | cut -d' ' -f1; }; " +
   "put_back() { " +
   "  printf %s \"$keep\" | sh -c \"$write\" sh \"$at\" \"$(printf %s \"$keep\" | md5)\" 0 0 '' \"$(printf %s \"$defaults\" | md5)\" '' || return; " +
-  "  [ \"${bar:-$id}\" = \"$id\" ] || wanted=yes; " +
+  // The settings are in this file now.
+  "  { command exec 3<\"$at\"; } 2>/dev/null; " +
   "  omarchy-shell shell reloadConfig >/dev/null 2>&1; " +
   "  logger -t barcraft \"Omarchy's defaults had replaced $config while it was being saved. Put it back.\"; " +
   "}; " +
-  "tries=0; ours=; wanted=; " +
+  "tries=0; ours=; " +
   "while :; do " +
   "  look; next=wait; " +
-  "  if [ -z \"$bar\" ] || [ \"$bar\" = \"$id\" ]; then " +
-  // The settings, or a program about to save them. Omarchy replaces the file
-  // rather than writing into it, and what a program saves after that goes to the
-  // old one, which nothing but descriptor 3 reaches.
+  // Somebody deleted the settings, or a program is about to write them anew.
+  "  if [ -z \"$at\" ]; then ours=; keep=; " +
+  "  elif [ -z \"$bar\" ] || [ \"$bar\" = \"$id\" ]; then " +
+  // The settings, or a program on its way to saving them. The ones from before
+  // go back only where they were: a link may point at another file by now.
+  "    [ \"$at\" = \"${ours:-$config}\" ] || keep=; " +
+  // Omarchy replaces the file rather than writing into it, and what a program
+  // saves after that goes to the old one, which nothing but descriptor 3 reaches.
   "    ours=$at; exec 3<&4; [ -z \"$bar\" ] || keep=$text; " +
   "  elif accident; then " +
   "    defaults=$text; read_text 3; " +
