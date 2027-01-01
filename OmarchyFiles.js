@@ -765,8 +765,8 @@ function menuEdit(text, entries) {
   return head + block.join("\n") + "\n" + body.slice(close)
 }
 
-// Linux takes at most 128 KiB per argument, and UTF-8 up to 4 bytes per
-// character.
+// Allow up to 4 UTF-8 bytes per character and room for the name within
+// Linux's 128 KiB limit per argument or environment entry.
 var MAX_ARGUMENT_TEXT = 32000
 
 // ---------------------------------------------------------------------------
@@ -852,13 +852,17 @@ function settingsToKeep(now, last, id) {
 // $1 shell.json, $2 the file that BARCRAFT_KEEP is from, $3 who may use that,
 // $4 Barcraft's id, $5 its folder, $6 the background from before Barcraft's blur,
 // or empty, $7 WRITE_FILE_SCRIPT, $8 REMOVE_IF_UNCHANGED_SCRIPT. Then for each
-// file with lines of Barcraft's: its path, its MD5, and the MD5 and text without
-// them, both empty when nothing else is left and the file goes.
-// BARCRAFT_KEEP is the text of shell.json to keep, or empty. Widgets can have
-// passwords in there, and other users can read a command line.
+// file with lines of Barcraft's: its path, its MD5, the MD5 without those lines
+// and the name of the environment entry holding the remaining text. The last
+// two are empty when nothing else is left and the file goes.
+// Other users can read command lines. Keep file contents in unexported
+// shell variables and clear the transport before starting any helpers.
+// Unset the local names first in case they were exported by the parent.
 var LEAVE_SCRIPT =
   "config=$1; mine=$2; access=$3; id=$4; folder=$5; before=$6; write=$7; remove=$8; shift 8; " +
-  "keep=$BARCRAFT_KEEP; unset BARCRAFT_KEEP; " +
+  "unset keep icons menu text defaults; " +
+  "keep=$BARCRAFT_KEEP; icons=$BARCRAFT_ICONS; menu=$BARCRAFT_MENU; " +
+  "unset BARCRAFT_KEEP BARCRAFT_ICONS BARCRAFT_MENU; " +
   // When the bar goes again before this is over, the script started then takes
   // over: it knows what shell.json said last. Its stamp stays when it is done, or
   // one that was held up meanwhile would take itself for the newest.
@@ -931,7 +935,11 @@ var LEAVE_SCRIPT =
   "  bash -c '. omarchy-shell-config && commit \"del(.bar.barcraft.preBlurBackground)\"' >/dev/null 2>&1; " +
   "fi; " +
   "while [ $# -ge 4 ]; do " +
-  "  if [ -n \"$3\" ]; then printf '%s' \"$4\" | sh -c \"$write\" sh \"$1\" \"$3\" 0 0 '' \"$2\" ''; " +
+  "  if [ -n \"$3\" ]; then " +
+  "    case $4 in " +
+  "      BARCRAFT_ICONS) printf %s \"$icons\" ;; " +
+  "      BARCRAFT_MENU) printf %s \"$menu\" ;; " +
+  "    esac | sh -c \"$write\" sh \"$1\" \"$3\" 0 0 '' \"$2\" ''; " +
   "  else sh -c \"$remove\" sh \"$1\" \"$2\"; fi; " +
   "  shift 4; " +
   "done"
@@ -941,22 +949,24 @@ var LEAVE_SCRIPT =
 // of shell.toml (icons), omarchy-menu.jsonc (menu) and the update hook (hook),
 // each as { path, text }. Also started with nothing to keep or to put back, to
 // end one that is still running.
-// A file too long for an argument keeps Barcraft's lines.
+// A file too long for an environment entry keeps Barcraft's lines.
 function leaveCommand(shellJson, plugin, preBlurBackground, files, md5, legacyHooks) {
   var edits = []
-  function leave(file, next) {
+  var environment = { BARCRAFT_KEEP: shellJson.keep.text }
+  function leave(file, next, key) {
     if (next === null || next === file.text || next.length > MAX_ARGUMENT_TEXT) return
     var emptied = /^\s*(?:\{\s*\}\s*)?$/.test(next)
-    edits.push(file.path, md5(file.text), emptied ? "" : md5(next), emptied ? "" : next)
+    if (!emptied) environment[key] = next
+    edits.push(file.path, md5(file.text), emptied ? "" : md5(next), emptied ? "" : key)
   }
-  if (files.icons.text.indexOf(OWNED_MARKER) >= 0) leave(files.icons, applyBarIconOverrides(files.icons.text, 1))
-  if (files.menu.text.indexOf(MENU_BEGIN) >= 0) leave(files.menu, menuEdit(files.menu.text, null))
+  if (files.icons.text.indexOf(OWNED_MARKER) >= 0) leave(files.icons, applyBarIconOverrides(files.icons.text, 1), "BARCRAFT_ICONS")
+  if (files.menu.text.indexOf(MENU_BEGIN) >= 0) leave(files.menu, menuEdit(files.menu.text, null), "BARCRAFT_MENU")
   if (isPristineUpdateHook(files.hook.text, md5, legacyHooks)) leave(files.hook, "")
   var before = preBlurBackground === "none" || preBlurBackground === "opaque" ? preBlurBackground : ""
   return {
     command: ["sh", "-c", LEAVE_SCRIPT, "sh", shellJson.path, shellJson.keep.file, shellJson.keep.perm, plugin.id, plugin.folder,
       before, WRITE_FILE_SCRIPT, REMOVE_IF_UNCHANGED_SCRIPT].concat(edits),
-    environment: { BARCRAFT_KEEP: shellJson.keep.text }
+    environment: environment
   }
 }
 

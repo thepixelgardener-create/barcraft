@@ -5,6 +5,12 @@ All notable changes to Barcraft are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.99.6] - 2027-01-01
+
+### Security
+
+- When the bar closes, Barcraft now keeps the contents of `shell.toml` and `omarchy-menu.jsonc` off command lines that other local users could read (omacom/omarchy-plugin-marketplace#19777).
+
 ## [0.99.5] - 2026-12-26
 
 **After this update, run `omarchy restart shell` once.** Until then the shell keeps running the version from before.
