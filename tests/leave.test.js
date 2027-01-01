@@ -255,7 +255,7 @@ test("with nothing to put back or to keep, it is over at once", t => {
   for (const f of Object.values(env.files)) assert.equal(env.read(f.path), f.text)
 })
 
-test("a file too long for a command line is left as it is", t => {
+test("a file too long for an environment entry is left as it is", t => {
   const env = setup(t, { toml: "[launcher]\n# " + "ü".repeat(40000) + "\n" })
   env.run(env.command())
   assert.equal(env.read(env.files.icons.path), env.files.icons.text)
@@ -806,23 +806,46 @@ test("it works without a place to tell the newest script from", t => {
   }
 })
 
-test("the settings are on no command line, where other users could read them", t => {
-  const env = setup(t, { bar: { id: ID, layout: { left: [{ id: "x", token: "s3cret" }] } } })
+function runPrivately(env, leaving) {
   const spy = path.join(path.dirname(env.configPath), "bin")
   for (const name of ["jq", "cat", "md5sum", "sh"]) {
     const real = spawnSync("sh", ["-c", "command -v " + name], { encoding: "utf8" }).stdout.trim()
-    fs.writeFileSync(path.join(spy, name), "#!" + (name === "sh" ? real : "/bin/sh") + "\nprintf '%s ' \"$@\" >> \"$LOG.spy\"\nenv >> \"$LOG.spy\"\nexec " + real + " \"$@\"\n", { mode: 0o755 })
+    // Record only the result, never the test runner's environment.
+    fs.writeFileSync(path.join(spy, name), `#!/bin/sh
+echo ${name} >> "$LOG.spy"
+if { printf '%s\\n' "$@"; env; } | grep -qF s3cret; then echo exposed >> "$LOG.spy"; fi
+exec ${real} "$@"
+`, { mode: 0o755 })
   }
+  assert.ok(!leaving.command.join("\n").includes("s3cret"), "private text in cleanup arguments")
+  // Only spy on the helpers. The initial shell receives the private environment.
+  leaving.command[0] = "/bin/sh"
+  // Inherited shell variables are exported until explicitly unset.
+  Object.assign(leaving.environment, { keep: "", icons: "", menu: "", text: "" })
+  assert.equal(env.run(leaving), 0)
+  const seen = env.read(path.join(path.dirname(env.configPath), "log.spy")).split("\n")
+  assert.ok(seen.includes("sh"))
+  assert.ok(!seen.includes("exposed"), "private text in helper arguments or environment")
+}
+
+test("restoring shell.json keeps settings off command lines and out of helper environments", t => {
+  const env = setup(t, { bar: { id: ID, layout: { left: [{ id: "x", token: "s3cret" }] } } })
   env.replaceAt(2, replacement())
   const leaving = env.command("none", undefined, env.known(env.read(env.configPath)))
-  assert.ok(!leaving.command.join("\n").includes("s3cret"))
   assert.ok(leaving.environment.BARCRAFT_KEEP.includes("s3cret"))
-  leaving.command[0] = "/bin/sh"
-  env.run(leaving)
+  runPrivately(env, leaving)
   assert.ok(env.read(env.configPath).includes("s3cret"))
-  const seen = env.read(path.join(path.dirname(env.configPath), "log.spy"))
-  assert.ok(seen.includes("omarchy/shell.json"))
-  assert.ok(!seen.includes("s3cret"))
+})
+
+test("cleanup keeps shell.toml and menu text off command lines and out of helper environments", t => {
+  const env = setup(t, {
+    toml: "[launcher]\n# toml-s3cret $HOME ü\nwidth = 3\n",
+    menu: "// menu-s3cret\n{\n  \"tools\": { \"label\": \"it's 100% $HOME 󰍜\" },\n}\n\n"
+  })
+  runPrivately(env, env.command())
+  assert.equal(env.read(env.files.icons.path), env.userToml)
+  assert.equal(env.read(env.files.menu.path), env.userMenu)
+  assert.equal(env.read(env.files.hook.path), null)
 })
 
 test("which settings are kept depends on what shell.json says when the bar goes", () => {
