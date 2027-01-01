@@ -37,7 +37,7 @@ Item {
   // The version of this code, the same as in manifest.json. An update swaps the
   // files and brings the new manifest, but the shell runs the old code until it
   // restarts (omacom/omarchy#6981).
-  readonly property string pluginVersion: "0.99.5"
+  readonly property string pluginVersion: "0.99.6"
   readonly property string installedVersion: manifest && manifest.version ? String(manifest.version) : pluginVersion
   readonly property bool restartNeeded: installedVersion !== pluginVersion
   readonly property string pluginAuthor: manifest && manifest.author ? String(manifest.author) : "frueh"
